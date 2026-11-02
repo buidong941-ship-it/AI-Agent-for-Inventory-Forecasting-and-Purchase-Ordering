@@ -1,0 +1,32 @@
+services:
+  init:
+    build: .
+    command: python -m src.cli init-demo
+    env_file: .env
+    volumes: [./data:/app/data]
+
+  api:
+    build: .
+    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+    env_file: .env
+    volumes: [./data:/app/data]
+    ports: ["8000:8000"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  dashboard:
+    build: .
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    env_file: .env
+    volumes: [./data:/app/data, ./docs:/app/docs]
+    ports: ["8501:8501"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  scheduler:
+    build: .
+    command: python -m src.scheduler
+    env_file: .env
+    volumes: [./data:/app/data]
+    depends_on:
+      init: {condition: service_completed_successfully}
