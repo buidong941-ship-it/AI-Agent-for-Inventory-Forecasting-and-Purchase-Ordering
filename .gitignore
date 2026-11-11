@@ -1,8 +1,47 @@
+# Python environments and caches
 __pycache__/
-*.pyc
-.env
-data/*.db
-data/outbox/
-kaggle/kernel/
-kaggle/output/
+*.py[cod]
+.venv/
+venv/
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+/.aws/
+
+# Local agent instructions and review conversations
+/AGENTS.md
+/CLAUDE.md
+/.agents/
+/.codex/
+/docs/review/
+
+# Runtime databases, logs, and generated packages
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+/data/outbox/
+/kaggle/kernel/
+/kaggle/output/
+
+# Keep only result assets consumed by the demo dashboard.
+# Raw synthetic data, reports, test logs, JUnit, and status files stay local.
+/docs/report/results/*
+!/docs/report/results/backtest_overall.csv
+!/docs/report/results/backtest_by_abc.csv
+!/docs/report/results/backtest_by_class.csv
+!/docs/report/results/backtest_tet_season.csv
+!/docs/report/results/backtest_long.csv.gz
+!/docs/report/results/simulation_results.csv
+!/docs/report/results/eval_metrics_*.csv
+!/docs/report/results/eval_by_category_*.csv
+!/docs/report/results/eval_episodes_*.csv
+!/docs/report/results/agent_scenarios_*.csv
+!/docs/report/results/*.png
