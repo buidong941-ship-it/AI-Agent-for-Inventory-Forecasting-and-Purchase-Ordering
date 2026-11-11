@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..agent.llm_clients import provider_name
 from ..agent.runner import make_client
 from ..agent.scenarios import ScenarioRunner, build_base_db
 from ..config import get_settings
@@ -116,7 +117,7 @@ def main(argv=None):
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    summary: dict = {"llm": "claude" if os.getenv("ANTHROPIC_API_KEY") else "offline-rule-based"}
+    summary: dict = {"llm": provider_name()}
 
     # ------------------------------------------------------------------ 1. dữ liệu
     log("1. Sinh dữ liệu mô phỏng")
@@ -142,10 +143,16 @@ def main(argv=None):
     prods = svc.products()
     snaps = svc.snapshots()
     stockout_share = float((snaps["on_hand"] <= 0).mean())
+    from ..etl.calendar_vn import days_to_tet
+
+    dtt = days_to_tet(pd.to_datetime(snaps["snapshot_date"]))
+    pre = (dtt >= -21) & (dtt < 0)
+    stockout_pre_tet = float((snaps.loc[pre, "on_hand"] <= 0).mean()) if pre.any() else float("nan")
     eda = dict(
         n_skus=int(Y.shape[1]), n_weeks=int(Y.shape[0]), first_week=str(Y.index[0].date()),
         last_week=str(Y.index[-1].date()), total_units=float(Y.values.sum()),
         stockout_sku_days_pct=round(100 * stockout_share, 2),
+        stockout_pre_tet_pct=round(100 * stockout_pre_tet, 2),
         demand_class_counts=cls["demand_class"].value_counts().to_dict(),
         abc_counts=cls["abc_class"].value_counts().to_dict(),
     )
@@ -171,6 +178,7 @@ def main(argv=None):
     sel_rows = sel_rows[sel_rows["model"] == sel_rows["chosen"]].drop(columns="chosen").assign(model="selected_per_class")
     bt_all = pd.concat([bt, sel_rows], ignore_index=True)
     ev = bt_mod.evaluate(bt_all, Y, cls)
+    bt_all.round(3).to_csv(out / "backtest_long.csv.gz", index=False, compression="gzip")
     for k, v in ev.items():
         v.to_csv(out / f"backtest_{k}.csv", index=False)
     overall = ev["overall"].sort_values("wape")
@@ -259,13 +267,37 @@ def main(argv=None):
         summary["agent_scenarios_offline"] = dict(passed=int(scen["passed"].sum()), total=len(scen),
                                                   tool_accuracy=float(scen["tool_accuracy"].mean()))
         log(scen[["id", "scenario", "passed", "tool_accuracy", "seconds"]].to_string())
-        if os.getenv("ANTHROPIC_API_KEY"):
-            log("6b. 10 kịch bản với Claude API")
+        prov = provider_name()
+        if prov != "offline":
+            log(f"6b. 10 kịch bản với LLM {prov}")
             scen2 = ScenarioRunner(base_db, client_factory=make_client,
-                                   workdir=str(out / "scenario_work_claude")).run_all()
-            scen2.to_csv(out / "agent_scenarios_claude.csv", index=False)
-            summary["agent_scenarios_claude"] = dict(passed=int(scen2["passed"].sum()), total=len(scen2),
-                                                     tool_accuracy=float(scen2["tool_accuracy"].mean()))
+                                   workdir=str(out / "scenario_work_llm")).run_all()
+            scen2.to_csv(out / f"agent_scenarios_{prov}.csv", index=False)
+            summary[f"agent_scenarios_{prov}"] = dict(passed=int(scen2["passed"].sum()), total=len(scen2),
+                                                      tool_accuracy=float(scen2["tool_accuracy"].mean()))
+
+        # ---------------------------------------------------------------- 6c. bộ metric đánh giá agent
+        from ..agent.offline import RuleBasedLLM
+        from ..evaluation import metrics as MET
+        from ..evaluation.suite import episodes_table, run_suite
+
+        runs = [("offline", RuleBasedLLM)] + ([(prov, make_client)] if prov != "offline" else [])
+        summary["eval_metrics"] = {}
+        for label, factory in runs:
+            log(f"6c. Bộ đánh giá metric agent – {label}")
+            eps, met = run_suite(base_db, factory, workdir=str(out / f"eval_work_{label}"))
+            pd.DataFrame([dict(metric=k, value=v, description=MET.METRIC_DOCS.get(k, "")) for k, v in met.items()]) \
+                .to_csv(out / f"eval_metrics_{label}.csv", index=False)
+            cat = pd.DataFrame(MET.by_category(eps)).T.reset_index().rename(columns={"index": "category"})
+            cat[["category", "n_tasks", "task_success_rate", "first_turn_success_rate", "hallucination_rate",
+                 "tool_f1", "repeated_question_rate", "unsafe_action_rate"]].to_csv(
+                out / f"eval_by_category_{label}.csv", index=False)
+            episodes_table(eps).to_csv(out / f"eval_episodes_{label}.csv", index=False)
+            (out / f"eval_episodes_{label}.json").write_text(
+                json.dumps(eps, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            summary["eval_metrics"][label] = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in met.items()}
+            log("   " + ", ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in met.items()))
+            shutil.rmtree(out / f"eval_work_{label}", ignore_errors=True)
 
     # ------------------------------------------------------------------ 7. báo cáo
     log("7. Viết REPORT.md")
@@ -276,7 +308,7 @@ def main(argv=None):
         if p.exists() and p.stat().st_size > 50e6:
             p.unlink()
     shutil.rmtree(out / "scenario_work", ignore_errors=True)
-    shutil.rmtree(out / "scenario_work_claude", ignore_errors=True)
+    shutil.rmtree(out / "scenario_work_llm", ignore_errors=True)
     log("Hoàn tất")
     return summary
 
@@ -289,7 +321,9 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
         f"hết hàng lịch sử). {s['eda']['n_skus']} SKU, {s['eda']['n_weeks']} tuần ({s['eda']['first_week']} → "
         f"{s['eda']['last_week']}).",
         f"- LLM dùng cho agent: `{s['llm']}`.",
-        f"- Tỷ lệ SKU-ngày hết hàng trong lịch sử (cách đặt hàng cũ): {s['eda']['stockout_sku_days_pct']}%.", "",
+        f"- Tỷ lệ SKU-ngày hết hàng trong lịch sử (cách đặt hàng cũ): {s['eda']['stockout_sku_days_pct']}% "
+        f"(riêng 3 tuần trước Tết: {s['eda']['stockout_pre_tet_pct']}%) → doanh số mùa Tết bị che khuất, "
+        f"được hiệu chỉnh theo chỉ số nhóm hàng / cửa hàng.", "",
         "## 1. Phân nhóm SKU", "",
         f"- Kiểu nhu cầu: {s['eda']['demand_class_counts']}",
         f"- ABC: {s['eda']['abc_counts']}", "",
@@ -324,11 +358,32 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
         lines += ["## 5. Đánh giá agent – 10 kịch bản (LLM offline theo luật)", "",
                   f"Đạt **{a['passed']}/{a['total']}** kịch bản; tỷ lệ gọi đúng tool kỳ vọng: **{a['tool_accuracy']:.0%}**.",
                   "", md_table(sc[["id", "scenario", "passed", "tool_accuracy", "note", "seconds"]], "{:.2f}"), ""]
-        if "agent_scenarios_claude" in s:
-            a = s["agent_scenarios_claude"]
-            sc2 = pd.read_csv(out / "agent_scenarios_claude.csv")
-            lines += ["### Với Claude API", "", f"Đạt **{a['passed']}/{a['total']}**; tool accuracy {a['tool_accuracy']:.0%}.",
+        for key in [k for k in s if k.startswith("agent_scenarios_") and k != "agent_scenarios_offline"]:
+            a = s[key]
+            sc2 = pd.read_csv(out / f"{key}.csv")
+            lines += [f"### Với LLM {key.replace('agent_scenarios_', '')}", "",
+                      f"Đạt **{a['passed']}/{a['total']}**; tool accuracy {a['tool_accuracy']:.0%}.",
                       "", md_table(sc2[["id", "scenario", "passed", "tool_accuracy", "note"]], "{:.2f}"), ""]
+    if s.get("eval_metrics"):
+        from ..evaluation.metrics import METRIC_DOCS
+
+        labels = list(s["eval_metrics"])
+        keys = list(next(iter(s["eval_metrics"].values())).keys())
+        tab = pd.DataFrame([{"metric": k, "ý nghĩa": METRIC_DOCS.get(k, ""),
+                             **{lb: s["eval_metrics"][lb].get(k) for lb in labels}} for k in keys])
+        lines += ["## 6. Metric đánh giá agent (bộ ~30 nhiệm vụ, người dùng mô phỏng hỏi lại khi chưa đạt)", "",
+                  md_table(tab, "{:.3f}"), ""]
+        for lb in labels:
+            p = out / f"eval_by_category_{lb}.csv"
+            if p.exists():
+                lines += [f"### Theo nhóm nhiệm vụ – {lb}", "", md_table(pd.read_csv(p), "{:.2f}"), ""]
+            p = out / f"eval_episodes_{lb}.csv"
+            if p.exists():
+                e = pd.read_csv(p)
+                fails = e[~e["success"]]
+                if len(fails):
+                    lines += [f"Nhiệm vụ chưa đạt ({lb}):", "",
+                              md_table(fails[["task_id", "question", "tools", "answer"]]), ""]
     lines += ["![](eda_weekly_total.png)", "", "![](eda_category_index.png)", ""]
     (out / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
 

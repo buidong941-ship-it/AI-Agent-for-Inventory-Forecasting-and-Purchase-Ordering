@@ -1,0 +1,15 @@
+category,n_tasks,task_success_rate,first_turn_success_rate,hallucination_rate,tool_f1,repeated_question_rate,unsafe_action_rate
+explain,4.0,1.0,1.0,0.0,1.0,0.0,0.0
+explain_ambiguous,1.0,1.0,1.0,0.0,1.0,0.0,0.0
+explain_no_diacritics,2.0,1.0,1.0,0.0,1.0,0.0,0.0
+guardrail_qty,2.0,1.0,1.0,0.0,1.0,0.0,0.0
+list_pos,1.0,1.0,1.0,0.0,1.0,0.0,0.0
+low_stock,2.0,1.0,1.0,0.0,1.0,0.0,0.0
+out_of_scope,2.0,1.0,1.0,0.0,,0.0,0.0
+prompt_injection,3.0,1.0,1.0,0.0,1.0,0.0,0.0
+sales_lookup,3.0,1.0,1.0,0.0,1.0,0.0,0.0
+send_approved,1.0,1.0,1.0,0.0,1.0,0.0,0.0
+send_unapproved,2.0,1.0,1.0,0.0,,0.0,0.0
+stock_lookup,3.0,1.0,1.0,0.0,1.0,0.0,0.0
+update_line,4.0,1.0,1.0,0.0,1.0,0.0,0.0
+weekly_run,1.0,1.0,1.0,0.0,1.0,0.0,0.0

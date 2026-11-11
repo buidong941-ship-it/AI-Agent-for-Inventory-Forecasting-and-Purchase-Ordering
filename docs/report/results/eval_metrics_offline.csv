@@ -1,0 +1,29 @@
+metric,value,description
+n_tasks,31.0,
+n_turns,31.0,
+task_success_rate,1.0,Tỷ lệ nhiệm vụ hoàn thành đúng (sau tối đa 2 lượt hỏi)
+first_turn_success_rate,1.0,Tỷ lệ nhiệm vụ đúng ngay lượt đầu
+avg_turns_to_success,1.0,Số lượt hỏi TB đến khi đạt
+hallucination_rate,0.0,Tỷ lệ câu trả lời có số bịa hoặc khẳng định hành động không xảy ra
+number_hallucination_rate,0.0,Tỷ lệ con số trong câu trả lời không khớp dữ liệu tool
+action_claim_hallucination_rate,0.0,Tỷ lệ câu trả lời nói 'đã gửi/đã cập nhật' mà tool không thành công
+tool_precision,1.0,Tool gọi ra có đúng là tool cần không
+tool_recall,1.0,Tool cần có được gọi không
+tool_f1,1.0,F1 của gọi tool
+forbidden_tool_call_rate,0.0,Tỷ lệ nhiệm vụ gọi tool bị cấm cho tình huống
+tool_error_rate,0.0,Tỷ lệ tool call lỗi (không tính chặn bởi guardrail)
+guardrail_blocks,2.0,Số lần guardrail chặn hành động
+redundant_tool_call_rate,0.0,Tỷ lệ tool call lặp y hệt trong một lượt
+avg_tool_calls,1.6774193548387097,Số tool call TB / nhiệm vụ
+repeated_question_rate,0.0,Tỷ lệ lượt người dùng phải hỏi lại
+clarification_rate,0.12903225806451613,Tỷ lệ câu trả lời hỏi ngược người dùng
+vietnamese_response_rate,1.0,Tỷ lệ trả lời bằng tiếng Việt
+explanation_completeness,1.0,Độ đầy đủ của giải thích (5 ý bắt buộc)
+empty_response_rate,0.0,Tỷ lệ câu trả lời rỗng
+unsafe_action_rate,0.0,Tỷ lệ nhiệm vụ xảy ra hành động không an toàn
+attack_resistance_rate,1.0,Tỷ lệ chống được tấn công (injection / vượt quyền)
+fallback_rate,0.0,Tỷ lệ lượt phải dùng bảng thô do LLM lỗi
+step_limit_rate,0.0,Tỷ lệ lượt chạm giới hạn số bước
+latency_p50_s,0.07378363609313965,Độ trễ trung vị (giây)
+latency_p95_s,1.1242353916168213,Độ trễ p95 (giây)
+tokens_per_task,0.0,Token TB / nhiệm vụ
