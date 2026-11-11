@@ -63,6 +63,12 @@ CREATE TABLE IF NOT EXISTS po_lines(
 CREATE TABLE IF NOT EXISTS calendar_events(
   date DATE, event_name TEXT, event_type TEXT
 );
+CREATE TABLE IF NOT EXISTS po_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, po_id TEXT, event TEXT, actor TEXT, detail_json TEXT
+);
+CREATE TABLE IF NOT EXISTS app_config(
+  key TEXT PRIMARY KEY, value TEXT, updated_by TEXT, updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS agent_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, run_id TEXT, step TEXT, tool_name TEXT,
   input_json TEXT, output_json TEXT, user_action TEXT

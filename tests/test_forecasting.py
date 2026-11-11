@@ -58,12 +58,37 @@ def test_to_weekly_full_weeks_only():
     assert len(w) == 2 and (w["x"] == 7).all()
 
 
+def test_outlier_filter_does_not_use_future_sales():
+    from src.forecasting.preprocess import remove_outliers
+
+    # Thay đổi doanh số sau mốc cắt không được thay đổi lịch sử đã xử lý.
+    idx = pd.date_range("2025-06-02", periods=150)
+    daily = pd.DataFrame({"x": [10.0] * 80 + [500.0] * 70}, index=idx)
+    cutoff = 90
+    prefix = remove_outliers(daily.iloc[:cutoff])
+    full = remove_outliers(daily)
+    pd.testing.assert_frame_equal(prefix, full.iloc[:cutoff])
+    assert prefix["x"].iloc[-1] < daily["x"].iloc[cutoff - 1]
+
+
 def _weekly(small_data):
     from src.forecasting.preprocess import build_weekly
 
     Y, _ = build_weekly(small_data.sales, small_data.inventory_snapshots, small_data.products["sku_id"],
-                        "2024-06-03", "2026-11-01")
+                        "2023-01-02", "2026-11-01", categories=small_data.products.set_index("sku_id")["category"])
     return Y
+
+
+def test_category_censoring_correction():
+    idx = pd.date_range("2025-01-01", periods=40)
+    # 3 SKU cùng nhóm; nhóm tăng gấp đôi từ ngày 35; SKU c hết hàng đúng lúc đó
+    daily = pd.DataFrame({"a": 10.0, "b": 10.0, "c": 10.0}, index=idx)
+    daily.iloc[35:, :] = 20.0
+    daily.iloc[35:, 2] = 3.0
+    so = pd.DataFrame(False, index=idx, columns=daily.columns)
+    so.iloc[35:, 2] = True
+    fixed = correct_censored(daily, so, categories=pd.Series({"a": "g", "b": "g", "c": "g"}))
+    assert fixed["c"].iloc[-1] > 15  # ≈ 10 × chỉ số nhóm (≈2), không chỉ 10
 
 
 @pytest.mark.parametrize("name", ["seasonal_naive", "ma4", "ses", "croston_sba", "tsb"])

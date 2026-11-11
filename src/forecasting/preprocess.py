@@ -27,18 +27,33 @@ def stockout_matrix(snapshots: pd.DataFrame, sku_ids, start, end) -> pd.DataFram
     return (m.fillna(1.0) <= 0).astype(bool)
 
 
-def correct_censored(daily: pd.DataFrame, stockout: pd.DataFrame, window: int = 28) -> pd.DataFrame:
-    """Ngày hết hàng: thay doanh số bằng max(doanh số, TB các ngày không hết hàng trong `window` ngày trước)."""
+def correct_censored(daily: pd.DataFrame, stockout: pd.DataFrame, window: int = 28,
+                     categories: pd.Series | None = None) -> pd.DataFrame:
+    """Ngày hết hàng: ước lượng nhu cầu = mức nền (TB các ngày không hết hàng trong `window` ngày trước)
+    × chỉ số tăng/giảm cùng ngày của các SKU cùng nhóm hàng còn hàng (bắt được mùa Tết, khuyến mãi nhóm).
+    Kết quả = max(doanh số thực, ước lượng)."""
     clean = daily.where(~stockout)
     ref = clean.rolling(window, min_periods=7).mean().shift(1)
-    est = np.maximum(daily, ref.fillna(daily))
+    mult = pd.DataFrame(1.0, index=daily.index, columns=daily.columns)
+    if categories is not None:
+        cats = categories.reindex(daily.columns)
+        ratio = (clean / ref.where(ref > 0.2)).clip(0.2, 10)
+        # chỉ số chung cả cửa hàng – dùng khi cả nhóm hàng cùng hết hàng (vd cao điểm Tết)
+        store = ratio.median(axis=1).where(ratio.notna().sum(axis=1) >= 3).fillna(1.0)
+        for c in cats.dropna().unique():
+            cols = cats.index[cats == c]
+            r = ratio[cols]
+            med = r.median(axis=1).where(r.notna().sum(axis=1) >= 2)
+            med = med.fillna(store)
+            mult[cols] = np.repeat(med.to_numpy()[:, None], len(cols), axis=1)
+    est = np.maximum(daily, (ref * mult).fillna(daily))
     return daily.where(~stockout, est)
 
 
 def remove_outliers(daily: pd.DataFrame, k: float = 6.0, window: int = 56) -> pd.DataFrame:
-    """Cắt các điểm bất thường (đơn sỉ, nhập sai) về median + k*MAD của cửa sổ trượt."""
-    med = daily.rolling(window, min_periods=14, center=True).median()
-    mad = (daily - med).abs().rolling(window, min_periods=14, center=True).median()
+    """Cắt ngoại lai bằng cửa sổ quá khứ, không dùng dữ liệu sau ngày đang xử lý."""
+    med = daily.rolling(window, min_periods=14).median().shift(1)
+    mad = (daily - med).abs().rolling(window, min_periods=14).median().shift(1)
     cap = med + k * (mad + 1.0) + 3.0
     cap = cap.fillna(np.inf)
     # không cắt trong mùa Tết / lễ: đó là mùa vụ thật, không phải ngoại lai
@@ -60,11 +75,12 @@ def to_weekly(daily: pd.DataFrame) -> pd.DataFrame:
     return w[n.values == 7]
 
 
-def build_weekly(sales, snapshots, sku_ids, start, end, correct=True) -> tuple[pd.DataFrame, pd.DataFrame]:
+def build_weekly(sales, snapshots, sku_ids, start, end, correct=True,
+                 categories: pd.Series | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Trả về (Y_tuần_đã_hiệu_chỉnh, ma_trận_ngày_đã_hiệu_chỉnh)."""
     daily = daily_sales_matrix(sales, sku_ids, start, end)
     if correct:
         so = stockout_matrix(snapshots, sku_ids, start, end)
-        daily = correct_censored(daily, so)
+        daily = correct_censored(daily, so, categories=categories)
         daily = remove_outliers(daily)
     return to_weekly(daily), daily

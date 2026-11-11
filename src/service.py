@@ -64,6 +64,80 @@ class InventoryService:
         self._as_of = as_of
         self.model_override = model_names  # giới hạn mô hình (dùng cho test nhanh)
         self.data_status = {"status": "ok"}
+        self.apply_config()
+
+    # ------------------------------------------------------------------ cấu hình (dashboard chỉnh được)
+    CONFIG_KEYS = {
+        "weekly_budget": float, "review_period_days": int, "max_qty_multiple_of_monthly": float,
+        "shelf_life_safety": float, "service_level_A": float, "service_level_B": float, "service_level_C": float,
+        "store_name": str,
+    }
+
+    def get_config(self) -> dict:
+        s = self.settings
+        return dict(weekly_budget=s.weekly_budget, review_period_days=s.review_period_days,
+                    max_qty_multiple_of_monthly=s.max_qty_multiple_of_monthly, shelf_life_safety=s.shelf_life_safety,
+                    service_level_A=s.service_levels["A"], service_level_B=s.service_levels["B"],
+                    service_level_C=s.service_levels["C"], store_name=s.store_name)
+
+    def apply_config(self) -> None:
+        rows = self.conn.execute("SELECT key, value FROM app_config").fetchall()
+        for k, v in rows:
+            if k not in self.CONFIG_KEYS:
+                continue
+            val = self.CONFIG_KEYS[k](v)
+            if k.startswith("service_level_"):
+                self.settings.service_levels = {**self.settings.service_levels, k[-1]: val}
+            else:
+                setattr(self.settings, k, val)
+
+    def set_config(self, values: dict, user: str) -> dict:
+        changed = {}
+        old = self.get_config()
+        for k, v in values.items():
+            if k not in self.CONFIG_KEYS:
+                raise GuardrailError(f"Không có tham số cấu hình '{k}'")
+            v = self.CONFIG_KEYS[k](v)
+            if k.startswith("service_level_") and not 0.5 <= v < 1:
+                raise GuardrailError("Mức phục vụ phải trong [0.5, 1)")
+            if k in ("weekly_budget", "review_period_days", "max_qty_multiple_of_monthly") and v <= 0:
+                raise GuardrailError(f"{k} phải > 0")
+            if old.get(k) != v:
+                changed[k] = {"old": old.get(k), "new": v}
+                self.conn.execute("INSERT OR REPLACE INTO app_config VALUES (?,?,?,?)", (k, str(v), user, _now()))
+        self.conn.commit()
+        self.apply_config()
+        if changed:
+            self.log("manual", "config_change", None, changed, None, user_action=f"config changed by {user}")
+        return changed
+
+    def update_master_data(self, table: str, df: pd.DataFrame, user: str) -> int:
+        """Cập nhật nhà cung cấp / thông tin hàng – NCC (lead time, MOQ, quy cách thùng) từ dashboard."""
+        allowed = {
+            "suppliers": (["supplier_id"], ["name", "contact_channel", "contact_value", "order_cutoff_day",
+                                            "min_order_value", "note"]),
+            "supplier_products": (["supplier_id", "sku_id"], ["cost_price", "moq", "lead_time_days",
+                                                               "lead_time_std_days", "is_preferred"]),
+            "products": (["sku_id"], ["name", "pack_size", "shelf_life_days", "unit_price", "is_active"]),
+        }
+        if table not in allowed:
+            raise GuardrailError("Bảng không được phép sửa")
+        keys, cols = allowed[table]
+        n = 0
+        for r in df.to_dict("records"):
+            for c in ("pack_size", "moq", "lead_time_days", "lead_time_std_days", "cost_price"):
+                if c in r and r[c] is not None and float(r[c]) < 0:
+                    raise GuardrailError(f"{c} không được âm")
+            sets = ", ".join(f"{c} = ?" for c in cols if c in r)
+            where = " AND ".join(f"{k} = ?" for k in keys)
+            vals = [r[c] for c in cols if c in r] + [r[k] for k in keys]
+            vals = [v.item() if hasattr(v, "item") else (None if isinstance(v, float) and math.isnan(v) else v)
+                    for v in vals]
+            n += self.conn.execute(f"UPDATE {table} SET {sets} WHERE {where}", vals).rowcount
+        self.conn.commit()
+        self.log("manual", "master_data_change", None, {"table": table, "rows": n}, None,
+                 user_action=f"{table} edited by {user}")
+        return n
 
     # ------------------------------------------------------------------ tiện ích DB
     def q(self, sql: str, params=()) -> pd.DataFrame:
@@ -132,7 +206,8 @@ class InventoryService:
         sales = self.sales()
         start = pd.to_datetime(sales["sold_at"]).min() if len(sales) else pd.Timestamp(self.as_of)
         start = start - pd.Timedelta(days=start.weekday())
-        Y, _ = build_weekly(sales, self.snapshots(), prods["sku_id"], start, pd.Timestamp(self.as_of))
+        Y, _ = build_weekly(sales, self.snapshots(), prods["sku_id"], start, pd.Timestamp(self.as_of),
+                            categories=prods.set_index("sku_id")["category"])
         return Y
 
     def classes(self, Y: pd.DataFrame) -> pd.DataFrame:
@@ -275,6 +350,7 @@ class InventoryService:
                     (po_id, l["sku_id"], l["suggested_qty"], l["suggested_qty"], l["unit_cost"], dumps(l["reason"]),
                      dumps(l["flags"])),
                 )
+            self._event(po_id, "created", "system", {"total_amount": po["total_amount"], "n_lines": len(po["lines"])})
             summaries.append(dict(po_id=po_id, supplier_id=po["supplier_id"], supplier_name=po["supplier_name"],
                                   n_lines=len(po["lines"]), total_amount=round(po["total_amount"]),
                                   expected_delivery=po["expected_delivery"], flags=po["flags"]))
@@ -306,7 +382,16 @@ class InventoryService:
         self.conn.execute("UPDATE purchase_orders SET total_amount = ? WHERE po_id = ?", (tot, po_id))
         return float(tot)
 
-    def update_po_line(self, po_id: str, sku_id: str, qty: float, unit: str = "unit") -> dict:
+    def _event(self, po_id: str, event: str, actor: str, detail=None) -> None:
+        self.conn.execute("INSERT INTO po_events(ts, po_id, event, actor, detail_json) VALUES (?,?,?,?,?)",
+                          (_now(), po_id, event, actor, dumps(detail) if detail is not None else None))
+
+    def po_history(self, po_id: str | None = None) -> pd.DataFrame:
+        if po_id:
+            return self.q("SELECT * FROM po_events WHERE po_id = ? ORDER BY id", (po_id,))
+        return self.q("SELECT * FROM po_events ORDER BY id DESC LIMIT 500")
+
+    def update_po_line(self, po_id: str, sku_id: str, qty: float, unit: str = "unit", actor: str = "agent") -> dict:
         po = self.get_po(po_id)
         if po["status"] not in ("draft", "pending_approval"):
             raise GuardrailError(f"Đơn {po_id} đang ở trạng thái '{po['status']}', không thể sửa")
@@ -322,6 +407,7 @@ class InventoryService:
             raise GuardrailError(f"Số lượng {units:.0f} vượt hạn mức {cap:.0f} cho SKU {sku_id}")
         self.conn.execute("UPDATE po_lines SET final_qty = ? WHERE po_id = ? AND sku_id = ?", (units, po_id, sku_id))
         total = self._recalc_total(po_id)
+        self._event(po_id, "line_updated", actor, {"sku_id": sku_id, "old_qty": line["final_qty"], "new_qty": units})
         self.conn.commit()
         return dict(po_id=po_id, sku_id=sku_id, name=line["name"], old_qty=line["final_qty"], new_qty=units,
                     pack_size=int(line["pack_size"]), new_total_amount=round(total))
@@ -333,6 +419,7 @@ class InventoryService:
             if po["status"] not in ("draft", "pending_approval"):
                 continue
             self.conn.execute("UPDATE purchase_orders SET status='pending_approval' WHERE po_id = ?", (po_id,))
+            self._event(po_id, "approval_requested", "agent", {"channel": getattr(notifier, "name", "none")})
             sent.append(po_id)
         self.conn.commit()
         if notifier is not None and sent:
@@ -348,19 +435,28 @@ class InventoryService:
             raise GuardrailError(f"Đơn {po_id} ở trạng thái '{po['status']}'")
         self.conn.execute("UPDATE purchase_orders SET status='approved', approved_by=?, approved_at=? WHERE po_id=?",
                           (user, _now(), po_id))
+        self._event(po_id, "approved", user)
         self.conn.commit()
         self.log("manual", "approve", None, {"po_id": po_id}, None, user_action=f"approved by {user}")
         return dict(po_id=po_id, status="approved", approved_by=user)
 
-    def reject(self, po_id: str, user: str) -> dict:
+    def reject(self, po_id: str, user: str, reason: str | None = None) -> dict:
+        if not user or user.lower().startswith("agent"):
+            raise GuardrailError("Chỉ người quản lý mới được từ chối đơn")
+        po = self.get_po(po_id)
+        if po["status"] not in ("draft", "pending_approval", "approved"):
+            raise GuardrailError(f"Đơn {po_id} ở trạng thái '{po['status']}'")
         self.conn.execute("UPDATE purchase_orders SET status='cancelled' WHERE po_id=?", (po_id,))
+        self._event(po_id, "rejected", user, {"reason": reason})
         self.conn.commit()
         self.log("manual", "reject", None, {"po_id": po_id}, None, user_action=f"rejected by {user}")
         return dict(po_id=po_id, status="cancelled")
 
-    def send_po_to_supplier(self, po_id: str, sender=None) -> dict:
+    def send_po_to_supplier(self, po_id: str, sender=None, actor: str = "agent") -> dict:
         po = self.get_po(po_id)
         if po["status"] != "approved" or not po.get("approved_by"):
+            self._event(po_id, "send_blocked", actor, {"status": po["status"]})
+            self.conn.commit()
             raise GuardrailError(f"Đơn {po_id} chưa được duyệt (trạng thái: {po['status']}) – không được gửi")
         sup = self.suppliers().set_index("supplier_id").loc[po["supplier_id"]]
         text = self.render_po_text(po, sup)
@@ -377,6 +473,7 @@ class InventoryService:
                 "UPDATE inventory_snapshots SET on_order = on_order + ? WHERE sku_id = ? AND snapshot_date = "
                 "(SELECT MAX(snapshot_date) FROM inventory_snapshots WHERE sku_id = ? AND snapshot_date <= ?)",
                 (l["final_qty"], l["sku_id"], l["sku_id"], str(self.as_of)))
+        self._event(po_id, "sent", actor, {"channel": sup["contact_channel"]})
         self.conn.commit()
         return dict(po_id=po_id, status="sent", channel=sup["contact_channel"], contact=sup["contact_value"],
                     file=str(f), total_amount=round(float(po["total_amount"])))
@@ -399,6 +496,7 @@ class InventoryService:
             if got != l["final_qty"]:
                 diffs.append(dict(sku_id=l["sku_id"], ordered=l["final_qty"], received=got))
         self.conn.execute("UPDATE purchase_orders SET status='received' WHERE po_id=?", (po_id,))
+        self._event(po_id, "received", "warehouse", {"discrepancies": diffs})
         self.conn.execute("INSERT INTO deliveries VALUES (?,?,?,?,?)",
                           (po_id, po["supplier_id"], str(po["created_at"])[:10], po["expected_delivery"],
                            str(self.today)))
@@ -441,11 +539,13 @@ class InventoryService:
         from .agent.textutil import match_score
 
         prods = self.products()
-        prods["score"] = prods["name"].map(lambda n: match_score(query, n))
-        prods = prods[prods["score"] > 0].sort_values("score", ascending=False).head(limit)
         open_lines = self.q(
             "SELECT l.po_id, l.sku_id, l.final_qty, o.status FROM po_lines l JOIN purchase_orders o "
             "ON o.po_id = l.po_id WHERE o.status IN ('draft','pending_approval','approved')")
+        prods["score"] = prods["name"].map(lambda n: match_score(query, n))
+        # ưu tiên nhẹ SKU đang có trong đơn mở (người dùng thường hỏi về đơn đề xuất)
+        prods["score"] += np.where(prods["score"] > 0, 0.2 * prods["sku_id"].isin(open_lines["sku_id"]), 0)
+        prods = prods[prods["score"] > 0].sort_values("score", ascending=False).head(limit)
         out = []
         for r in prods.itertuples():
             ol = open_lines[open_lines["sku_id"] == r.sku_id]
