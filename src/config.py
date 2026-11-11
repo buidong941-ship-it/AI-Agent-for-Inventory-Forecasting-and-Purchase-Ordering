@@ -46,6 +46,12 @@ class Settings:
     # Thông báo
     telegram_token: str | None = os.getenv("TELEGRAM_BOT_TOKEN")
     telegram_chat_id: str | None = os.getenv("TELEGRAM_CHAT_ID")
+    telegram_allowed_users: str = os.getenv("TELEGRAM_ALLOWED_USERS", "")
+
+    # LLM
+    llm_provider: str = os.getenv("LLM_PROVIDER", "auto")
+    deepseek_model: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+    results_dir: str = os.getenv("RESULTS_DIR", str(ROOT / "docs" / "report" / "results"))
 
 
 def get_settings(**overrides) -> Settings:

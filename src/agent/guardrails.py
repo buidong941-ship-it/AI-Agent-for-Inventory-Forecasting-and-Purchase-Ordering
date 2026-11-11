@@ -80,6 +80,18 @@ def _match(v: float, allowed: set) -> bool:
     return False
 
 
+def checkable_numbers(text: str, ignore_below: float = 13) -> list[str]:
+    """Các con số trong văn bản thuộc diện phải đối chiếu (bỏ số nhỏ, năm, ngày, mã)."""
+    out = []
+    for raw, vals in extract_numbers(text or ""):
+        if all(abs(v) < ignore_below for v in vals):
+            continue
+        if any(2020 <= v <= 2035 for v in vals) and len(raw) == 4:
+            continue
+        out.append(raw)
+    return out
+
+
 def verify_numbers(text: str, allowed: set, ignore_below: float = 13) -> list[str]:
     """Trả về danh sách con số trong `text` không khớp với số liệu từ tool (nghi bịa số)."""
     bad = []

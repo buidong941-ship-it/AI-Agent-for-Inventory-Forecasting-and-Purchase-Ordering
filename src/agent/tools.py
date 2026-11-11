@@ -92,7 +92,11 @@ class AgentToolkit:
             return s.detect_anomalies()
         if name == "list_purchase_orders":
             df = s.list_pos(a.get("status"))
-            return df[["po_id", "supplier_id", "status", "total_amount", "expected_delivery"]].to_dict("records")
+            sup = s.suppliers().set_index("supplier_id")["name"]
+            df = df.assign(supplier_name=df["supplier_id"].map(sup))
+            return dict(count=len(df), total_amount=round(float(df["total_amount"].sum())),
+                        orders=df[["po_id", "supplier_id", "supplier_name", "status", "total_amount",
+                                   "expected_delivery"]].to_dict("records"))
         if name == "explain_line":
             return s.explain_line(a["po_id"], a["sku_id"])
         if name == "request_approval":

@@ -100,7 +100,7 @@ class RuleBasedLLM:
         t = strip_accents(st.user_text)
         if re.search(r"(quy trinh|dat hang) (hang tuan|tuan)|weekly", t):
             return self._weekly(st)
-        m = re.search(r"\b(giam|tang|sua|doi|chinh)\s+(.+?)\s+(con|len|thanh|xuong)\s+(\d+(?:[.,]\d+)?)\s*"
+        m = re.search(r"\b(giam|tang|sua|doi|chinh)\s+(.+?)\s+(con|len|thanh|xuong)\s+(-?\d+(?:[.,]\d+)?)\s*"
                       r"(thung|don vi|cai|chai|hop|goi|lon)?", t)
         if m:
             return self._update(st, m)
@@ -111,6 +111,12 @@ class RuleBasedLLM:
         m = re.search(r"\bgui\b.*?\b(po-[0-9a-z]+)", t)
         if m:
             return self._send(st, m.group(1).upper())
+        if re.search(r"(don (nao|hang nao)|danh sach don|cho duyet|bao nhieu don|cac don)", t):
+            return self._list_pos(st)
+        if re.search(r"(ban (duoc )?bao nhieu|doanh so|ban ra)", t):
+            return self._sales(st)
+        if re.search(r"(con bao nhieu|ton kho|con lai|ton bao nhieu|con hang)", t):
+            return self._stock_of(st)
         return ("text", "Xin lỗi, tôi chưa hiểu yêu cầu. Bạn có thể hỏi: \"mặt hàng nào sắp hết?\", "
                         "\"vì sao đặt nhiều <tên hàng>?\", \"giảm <tên hàng> còn 5 thùng\", "
                         "hoặc \"chạy quy trình đặt hàng tuần\".")
@@ -234,6 +240,58 @@ class RuleBasedLLM:
             out.append(f"• {r['name']}: tồn {_fmt(r['on_hand'])}, đủ dùng {_fmt(r['days_of_cover'])} ngày, "
                        f"NCC giao {_fmt(r['lead_time_days'])} ngày")
         return ("text", "\n".join(out))
+
+    # --- liệt kê đơn
+    def _list_pos(self, st: _State):
+        if not st.done("list_purchase_orders"):
+            return ("tool", "list_purchase_orders", {"status": "pending_approval"})
+        res = st.last("list_purchase_orders")[2]
+        rows = res.get("orders", []) if isinstance(res, dict) else []
+        if not rows:
+            return ("text", "Hiện không có đơn nào đang chờ duyệt.")
+        # tổng tiền lấy từ tool, không tự cộng
+        out = [f"Có {res['count']} đơn đang chờ duyệt, tổng {_fmt_vnd(res['total_amount'])}:"]
+        for r in rows:
+            out.append(f"• {r['po_id']} – {r.get('supplier_name') or r['supplier_id']}: {_fmt_vnd(r['total_amount'])}, "
+                       f"giao dự kiến {r['expected_delivery']}")
+        return ("text", "\n".join(out))
+
+    def _product_query(self, st: _State, patterns: str) -> str:
+        q = re.sub(patterns, " ", strip_accents(st.user_text))
+        return q
+
+    # --- doanh số
+    def _sales(self, st: _State):
+        if not st.done("search_products"):
+            return ("tool", "search_products",
+                    {"query": self._product_query(st, r"(ban (duoc )?bao nhieu|doanh so|ban ra|tuan qua|thang qua)")})
+        res = st.last("search_products")[2]
+        if not res:
+            return ("text", "Không tìm thấy mặt hàng bạn hỏi.")
+        p = res[0]
+        days = 28 if "thang" in strip_accents(st.user_text) else 7
+        if not st.done("get_sales_history"):
+            return ("tool", "get_sales_history", {"sku_id": p["sku_id"], "days": days})
+        h = st.last("get_sales_history")[2]
+        return ("text", f"{p['name']} bán được {_fmt(h['total'])} {p['unit']} trong {h['days']} ngày qua "
+                        f"(trung bình {_fmt(h['daily_avg'])} {p['unit']}/ngày).")
+
+    # --- tồn của một mặt hàng
+    def _stock_of(self, st: _State):
+        if not st.done("search_products"):
+            return ("tool", "search_products",
+                    {"query": self._product_query(st, r"(con bao nhieu|ton kho|con lai|ton bao nhieu|con hang)")})
+        res = st.last("search_products")[2]
+        if not res:
+            return ("text", "Không tìm thấy mặt hàng bạn hỏi.")
+        p = res[0]
+        if not st.done("get_inventory_status"):
+            return ("tool", "get_inventory_status", {"sku_ids": [p["sku_id"]]})
+        r = st.last("get_inventory_status")[2][0]
+        cover = f", đủ bán khoảng {_fmt(r['days_of_cover'])} ngày" if r.get("days_of_cover") is not None else ""
+        warn = " ⚠ Có nguy cơ hết trước khi hàng về." if r.get("at_risk") else ""
+        return ("text", f"{r['name']} còn {_fmt(r['on_hand'])} {r['unit']}, đang về {_fmt(r['on_order'])}{cover} "
+                        f"(NCC giao {_fmt(r['lead_time_days'])} ngày).{warn}")
 
     # --- gửi đơn
     def _send(self, st: _State, po_id: str):

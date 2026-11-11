@@ -21,15 +21,18 @@ class AgentResult:
     used_fallback: bool = False
     stop_reason: str | None = None
     model: str | None = None
+    steps: int = 0
+    latency_s: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    hit_step_limit: bool = False
 
 
-def make_client():
-    """Claude nếu có ANTHROPIC_API_KEY, ngược lại dùng LLM offline theo luật."""
-    if os.getenv("ANTHROPIC_API_KEY"):
-        import anthropic
+def make_client(provider: str | None = None):
+    """Chọn LLM theo LLM_PROVIDER (auto: DeepSeek → Claude → offline theo luật)."""
+    from .llm_clients import make_client as _mk
 
-        return anthropic.Anthropic()
-    return RuleBasedLLM()
+    return _mk(provider)
 
 
 def _blocks_to_params(content) -> list:
@@ -76,25 +79,33 @@ class InventoryAgent:
         except anthropic.BadRequestError:
             return self.client.messages.create(**kwargs, extra_body={"output_config": {"effort": self.effort}})
 
-    def _fallback(self, reason: str, messages) -> AgentResult:
+    def _fallback(self, reason: str, messages, stats: dict | None = None) -> AgentResult:
         svc = self.toolkit.service
         text = (f"(Trợ lý AI tạm thời không phản hồi: {reason}. Gửi bảng đề xuất dạng thô.)\n" + svc.raw_summary())
         svc.log(self.toolkit.run_id, "llm_fallback", None, None, {"reason": reason})
         return AgentResult(text=text, tool_calls=self.toolkit.calls, messages=messages, used_fallback=True,
-                           stop_reason="fallback", model=None)
+                           stop_reason="fallback", model=None, **(stats or {}))
 
     def run(self, user_message: str, history: list | None = None) -> AgentResult:
+        import time
+
+        t0 = time.time()
         messages = list(history or []) + [{"role": "user", "content": user_message}]
         svc = self.toolkit.service
         svc.log(self.toolkit.run_id, "user_message", None, {"text": user_message})
         resp = None
+        stats = dict(steps=0, input_tokens=0, output_tokens=0)
         for _ in range(self.max_steps):
             try:
                 resp = self._create(messages)
             except Exception as e:  # LLM lỗi → vẫn gửi bảng đề xuất thô
-                return self._fallback(repr(e)[:200], messages)
+                return self._fallback(repr(e)[:200], messages, {**stats, "latency_s": time.time() - t0})
+            stats["steps"] += 1
+            u = getattr(resp, "usage", None)
+            stats["input_tokens"] += int(getattr(u, "input_tokens", 0) or 0)
+            stats["output_tokens"] += int(getattr(u, "output_tokens", 0) or 0)
             if resp.stop_reason == "refusal":
-                return self._fallback("refusal", messages)
+                return self._fallback("refusal", messages, {**stats, "latency_s": time.time() - t0})
             messages.append({"role": "assistant", "content": _blocks_to_params(resp.content)})
             if resp.stop_reason == "pause_turn":
                 continue
@@ -110,7 +121,8 @@ class InventoryAgent:
                 results.append(r)
             messages.append({"role": "user", "content": results})
         else:
-            return self._fallback("vượt số bước tối đa", messages)
+            return self._fallback("vượt số bước tối đa", messages,
+                                  {**stats, "latency_s": time.time() - t0, "hit_step_limit": True})
 
         text = "\n".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", None) == "text").strip()
         allowed = set(self.toolkit.seen_numbers)
@@ -120,4 +132,5 @@ class InventoryAgent:
             text += "\n\n⚠ Hệ thống chưa đối chiếu được các số: " + ", ".join(bad) + " – vui lòng kiểm tra bảng chi tiết."
         svc.log(self.toolkit.run_id, "assistant_message", None, None, {"text": text, "unverified": bad})
         return AgentResult(text=text, tool_calls=self.toolkit.calls, messages=messages, unverified_numbers=bad,
-                           stop_reason=resp.stop_reason, model=getattr(resp, "model", self.model))
+                           stop_reason=resp.stop_reason, model=getattr(resp, "model", self.model),
+                           latency_s=time.time() - t0, **stats)

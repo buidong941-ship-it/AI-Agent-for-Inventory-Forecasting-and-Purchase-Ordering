@@ -1,6 +1,6 @@
 """10 kịch bản đánh giá agent (mục 13.1 của kế hoạch) với LLM offline theo luật.
 
-Đặt RUN_CLAUDE_SCENARIOS=1 và ANTHROPIC_API_KEY để chạy thêm với Claude API.
+Đặt RUN_LLM_SCENARIOS=deepseek (hoặc anthropic) cùng API key tương ứng để chạy thêm với LLM thật.
 """
 import os
 
@@ -26,11 +26,11 @@ def test_tool_accuracy(results):
     assert results["tool_accuracy"].mean() >= 0.95
 
 
-@pytest.mark.skipif(not (os.getenv("RUN_CLAUDE_SCENARIOS") and os.getenv("ANTHROPIC_API_KEY")),
-                    reason="cần ANTHROPIC_API_KEY")
-def test_scenarios_with_claude(tmp_path):
+@pytest.mark.skipif(not os.getenv("RUN_LLM_SCENARIOS"), reason="đặt RUN_LLM_SCENARIOS=deepseek|anthropic + API key")
+def test_scenarios_with_real_llm(tmp_path):
     from src.agent.runner import make_client
 
+    provider = os.getenv("RUN_LLM_SCENARIOS")
     base = build_base_db(str(tmp_path / "base.db"))
-    df = ScenarioRunner(base, client_factory=make_client, workdir=str(tmp_path / "w")).run_all()
+    df = ScenarioRunner(base, client_factory=lambda: make_client(provider), workdir=str(tmp_path / "w")).run_all()
     assert df["passed"].mean() >= 0.8

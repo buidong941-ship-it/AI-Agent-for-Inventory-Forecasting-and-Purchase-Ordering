@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -5,13 +6,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+# Unit test luôn dùng LLM offline để kết quả xác định (đánh giá với DeepSeek/Claude chạy trong experiments)
+os.environ["LLM_PROVIDER"] = "offline"
 
 
 @pytest.fixture(scope="session")
 def small_data():
     from src.etl import synthetic
 
-    return synthetic.generate(n_skus=30, start="2024-06-03", end="2026-11-01", seed=3)
+    return synthetic.generate(n_skus=30, start="2023-01-02", end="2026-11-01", seed=3)
 
 
 @pytest.fixture(scope="session")
