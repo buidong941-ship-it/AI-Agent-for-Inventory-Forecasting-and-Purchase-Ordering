@@ -13,6 +13,29 @@ import numpy as np
 import pandas as pd
 
 
+def effective_lead_times(sp: pd.DataFrame, deliveries: pd.DataFrame, as_of, window: int = 26,
+                         min_deliveries: int = 8) -> pd.DataFrame:
+    """Thay lead time khai báo bằng lead time thực tế của NCC khi thực tế dài hơn.
+
+    Chỉ dùng `window` lần giao gần nhất đã nhận đến hết `as_of`. Giữ số khai báo nếu chưa đủ dữ liệu hoặc số khai
+    báo dài hơn (vd NCC báo trước sẽ giao chậm).
+    shortcut: NCC giao nhanh hơn khai báo thì vẫn dùng số khai báo; người quản lý tự sửa khi muốn giảm tồn.
+    """
+    d = deliveries.assign(order_date=pd.to_datetime(deliveries["order_date"]),
+                          received_date=pd.to_datetime(deliveries["received_date"]))
+    d = d[d["received_date"] <= pd.Timestamp(as_of)]
+    d = d.assign(days=(d["received_date"] - d["order_date"]).dt.days)
+    d = d[d["days"] >= 0].sort_values("order_date").groupby("supplier_id").tail(window)
+    seen = d.groupby("supplier_id")["days"].agg(["mean", "std", "count"]).reindex(sp["supplier_id"].to_numpy())
+    mean, std, n = (seen[c].to_numpy(dtype=float) for c in ("mean", "std", "count"))
+    declared = sp["lead_time_days"].to_numpy(dtype=float)
+    use = (np.nan_to_num(n) >= min_deliveries) & (np.nan_to_num(mean) > declared)
+    return sp.assign(
+        declared_lead_time_days=declared, observed_lead_time_days=np.round(mean, 1),
+        n_deliveries=np.nan_to_num(n).astype(int), lead_time_days=np.where(use, np.round(mean, 1), declared),
+        lead_time_std_days=np.where(use, np.round(std, 2), sp["lead_time_std_days"].to_numpy(dtype=float)))
+
+
 def z_value(service_level: float) -> float:
     if not 0.5 <= service_level < 1:
         raise ValueError("service_level phải trong [0.5, 1)")

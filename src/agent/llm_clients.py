@@ -1,7 +1,8 @@
 """Chọn nhà cung cấp LLM và adapter DeepSeek.
 
 LLM_PROVIDER = auto | deepseek | anthropic | offline
-  auto: có DEEPSEEK_API_KEY → DeepSeek; có ANTHROPIC_API_KEY → Claude; ngược lại → offline theo luật.
+  auto: có DEEPSEEK_API_KEY → DeepSeek; có ANTHROPIC_API_KEY → Claude; không có key → báo lỗi.
+  offline (theo luật regex, cho test) chỉ chạy khi được đặt rõ ràng, không bao giờ tự chuyển sang.
 
 DeepSeek dùng API kiểu OpenAI Chat Completions (function calling). Adapter dưới đây chuyển đổi
 qua lại với định dạng message/tool_use mà vòng lặp agent đang dùng, nên runner không phải đổi gì.
@@ -13,6 +14,7 @@ import os
 import time
 from types import SimpleNamespace
 
+from .jev import make_jev
 from .offline import RuleBasedLLM
 
 
@@ -89,7 +91,7 @@ class DeepSeekClient:
         if not self.api_key:
             raise LLMError("Thiếu DEEPSEEK_API_KEY")
         self.base_url = (base_url or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").rstrip("/")
-        self.model = model or os.getenv("DEEPSEEK_MODEL") or "deepseek-chat"
+        self.model = model or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
         self.timeout = timeout
         self.max_retries = max_retries
         if session is None:
@@ -99,12 +101,14 @@ class DeepSeekClient:
         self.session = session
         self.messages = self
 
-    def create(self, *, model=None, max_tokens=4096, system="", tools=None, messages=None, **_):
+    def create(self, *, model=None, max_tokens=4096, system="", tools=None, messages=None, timeout=None, **_):
         payload = {
             "model": self.model,
             "messages": to_openai_messages(system, messages or []),
             "max_tokens": min(int(max_tokens), 8192),
             "temperature": 0.2,
+            # thinking bật mặc định và bắt buộc gửi lại reasoning_content khi có tool (nếu không: HTTP 400)
+            "thinking": {"type": "disabled"},
         }
         if tools:
             payload["tools"] = to_openai_tools(tools)
@@ -112,7 +116,7 @@ class DeepSeekClient:
         last = None
         for attempt in range(self.max_retries + 1):
             try:
-                r = self.session.post(f"{self.base_url}/chat/completions", json=payload, timeout=self.timeout,
+                r = self.session.post(f"{self.base_url}/chat/completions", json=payload, timeout=min(self.timeout, timeout or self.timeout),
                                       headers={"Authorization": f"Bearer {self.api_key}",
                                                "Content-Type": "application/json"})
                 if r.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
@@ -137,8 +141,13 @@ def provider_name() -> str:
             return "deepseek"
         if os.getenv("ANTHROPIC_API_KEY"):
             return "anthropic"
-        return "offline"
+        return "none"
     return p
+
+
+def ai_stack() -> str:
+    """Tên cấu hình AI đang chạy, vd 'deepseek_jev' – để hiển thị và đặt tên file kết quả."""
+    return provider_name() + ("_jev" if make_jev() else "")
 
 
 def make_client(provider: str | None = None):
@@ -149,4 +158,8 @@ def make_client(provider: str | None = None):
         import anthropic
 
         return anthropic.Anthropic()
-    return RuleBasedLLM()
+    if p == "offline":
+        return RuleBasedLLM()
+    if p == "none":
+        raise LLMError("Chưa cấu hình LLM: cần DEEPSEEK_API_KEY hoặc ANTHROPIC_API_KEY")
+    raise LLMError(f"LLM_PROVIDER='{p}' không hợp lệ (auto | deepseek | anthropic | offline)")

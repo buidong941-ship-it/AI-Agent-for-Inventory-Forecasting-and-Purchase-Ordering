@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 import altair as alt
@@ -25,19 +27,25 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src.agent.llm_clients import ai_stack  # noqa: E402
 from src.config import get_settings  # noqa: E402
-from src.service import GuardrailError, InventoryService, fmt_vnd  # noqa: E402
+from src.po_builder.builder import BLOCK_REASONS  # noqa: E402
+from src.service import GuardrailError, InventoryService, fmt_vnd, proposal_text  # noqa: E402
+from src.auth import authenticate, demo_identity, session_valid, allow_attempt  # noqa: E402
 
 st.set_page_config(page_title="Trợ lý tồn kho", page_icon="🛒", layout="wide")
 
 DB_PATH = os.getenv("DB_PATH") or get_settings().db_path
 RESULTS_DIR = Path(os.getenv("RESULTS_DIR") or get_settings().results_dir)
-PAGES = ["Tổng quan tồn kho", "Dự báo", "Đơn đặt hàng", "Cấu hình", "Nhật ký agent", "Đánh giá hệ thống", "Chat thử"]
+PAGES = ["Tổng quan tồn kho", "Dự báo", "Đơn đặt hàng", "Nhận hàng", "Dữ liệu", "Vận hành", "Cấu hình", "Nhật ký agent", "Đánh giá hệ thống", "Chat thử"]
 STATUS_VI = {"draft": "Nháp", "pending_approval": "Chờ duyệt", "approved": "Đã duyệt", "sent": "Đã gửi NCC",
              "received": "Đã nhận", "cancelled": "Đã hủy"}
+EVENT_VI = {'created': 'Tạo đơn', 'line_updated': 'Sửa số lượng', 'approval_requested': 'Yêu cầu duyệt',
+            'approved': 'Đã duyệt', 'rejected': 'Từ chối', 'sent': 'Kênh gửi đã tiếp nhận',
+            'exported': 'Xuất file, chưa gửi', 'received': 'Đã nhận đủ', 'partial_received': 'Nhận một phần',
+            'dispatch_reconciled': 'Đối soát gửi', 'change_proposed': 'Soạn phiếu thay đổi', 'send_blocked': 'Chặn gửi'}
 
 
-@st.cache_resource
 def get_service(db_path: str) -> InventoryService:
     return InventoryService(db_path, get_settings(db_path=db_path))
 
@@ -48,17 +56,53 @@ def svc() -> InventoryService:
     return s
 
 
+identity = demo_identity() or session_valid(st.session_state.get("login", {}))
+if identity is None:
+    st.title("Đăng nhập cửa hàng")
+    with st.form("login", clear_on_submit=True):
+        username = st.text_input("Tài khoản")
+        password = st.text_input("Mật khẩu", type="password")
+        if st.form_submit_button("Đăng nhập"):
+            identity = authenticate(username, password) if allow_attempt('login:' + username, 10) else None
+            if identity:
+                users = json.loads(os.getenv("AUTH_USERS", "{}"))
+                st.session_state.login = {"name": username, "credential": users[username]["password_hash"],
+                                          "created": time.time()}
+                st.rerun()
+            st.error("Tài khoản hoặc mật khẩu không đúng")
+    st.stop()
+
 S = svc()
 st.sidebar.title("🛒 " + S.settings.store_name)
 st.sidebar.caption(f"Dữ liệu đến {S.as_of}")
-page = st.sidebar.radio("Màn hình", PAGES)
-user = st.sidebar.text_input("Người thao tác", value="quan_ly")
+AI = ai_stack()
+if AI.startswith("none"):
+    st.sidebar.warning("Chưa cấu hình LLM: chat chưa dùng được, đơn hàng vẫn được tính bằng code.")
+elif AI == "offline":
+    st.sidebar.warning("Chế độ test offline theo luật, KHÔNG dùng LLM.")
+else:
+    st.sidebar.caption(f"AI: {AI}")
+allowed_pages = [p for p in PAGES if (p not in ("Cấu hình", "Dữ liệu", "Vận hành", "Nhật ký agent") or identity.can("config"))
+                 and (p != "Nhận hàng" or identity.can("receive"))
+                 and (p != "Chat thử" or identity.can("chat"))]
+page = st.sidebar.radio("Màn hình", allowed_pages)
+user = identity.name
+st.sidebar.caption(f"Người thao tác: {user} · {identity.role}")
+if demo_identity():
+    st.sidebar.warning("Dữ liệu demo; gửi đơn chỉ mô phỏng khi chưa có kênh thật.")
+elif st.sidebar.button("Đăng xuất"):
+    st.session_state.pop("login", None)
+    S.close()
+    st.rerun()
 
 
 # ============================================================================ 1. tổng quan tồn kho
 def page_inventory():
     st.header("Tổng quan tồn kho")
     inv = pd.DataFrame(S.inventory_status())
+    if inv.empty:
+        st.info("Chưa có hàng hóa. Quản lý cần nhập danh mục và CSV tồn kho/bán hàng tại Dữ liệu.")
+        return
     prods = S.products().set_index("sku_id")
     inv["category"] = inv["sku_id"].map(prods["category"])
     inv["abc"] = inv["sku_id"].map(prods["abc_class"])
@@ -105,8 +149,12 @@ def page_inventory():
 
 # ============================================================================ 2. dự báo
 @st.cache_data(show_spinner=False)
-def weekly_history(db_path: str, as_of: str) -> pd.DataFrame:
-    return get_service(db_path).weekly_history()
+def weekly_history(db_path: str, as_of: str, revision: int) -> pd.DataFrame:
+    service = get_service(db_path)
+    try:
+        return service.weekly_history()
+    finally:
+        service.close()
 
 
 @st.cache_data(show_spinner=False)
@@ -117,14 +165,18 @@ def backtest_long(path: str) -> pd.DataFrame | None:
 
 def page_forecast():
     st.header("Dự báo nhu cầu")
+    if S.products().empty:
+        st.info("Chưa có danh mục để dự báo; hãy nhập dữ liệu trước")
+        return
     prods = S.products()
     label = prods["sku_id"] + " – " + prods["name"]
     choice = st.selectbox("Mặt hàng", label)
     sku = choice.split(" – ")[0]
-    Y = weekly_history(DB_PATH, str(S.as_of))
+    revision = S.conn.execute("SELECT version FROM data_revisions WHERE name='forecast'").fetchone()[0]
+    Y = weekly_history(DB_PATH, str(S.as_of), revision)
     hist = Y[sku].iloc[-52:].rename("y").reset_index()
     hist.columns = ["week", "value"]
-    hist["series"] = "Thực tế"
+    hist["series"] = "Lịch sử nhu cầu (đã hiệu chỉnh hết hàng)"
     fc = S.forecasts()
     f = fc[fc["sku_id"] == sku].copy()
     layers = []
@@ -170,11 +222,15 @@ def page_orders():
         st.info("Chưa có đơn nào. Bấm nút để chạy quy trình tuần.")
     statuses = st.multiselect("Trạng thái", list(STATUS_VI), default=["pending_approval", "approved", "draft"],
                               format_func=STATUS_VI.get)
-    if st.button("▶ Chạy quy trình đặt hàng tuần ngay"):
+    if st.button("▶ Chạy quy trình đặt hàng tuần ngay", disabled=not identity.can("run")):
         from src.workflows import run_weekly
 
         with st.spinner("Đang dự báo và lập đơn…"):
-            out = run_weekly(S)
+            try:
+                out = run_weekly(S, job_key="manual:" + uuid.uuid4().hex)
+            except (GuardrailError, ValueError) as exc:
+                st.error(str(exc))
+                return
         st.success(out["message"])
         pos = S.list_pos()
     view = pos[pos["status"].isin(statuses)] if statuses else pos
@@ -183,6 +239,12 @@ def page_orders():
                        tổng=view["total_amount"].map(fmt_vnd))
     st.dataframe(show[["po_id", "ncc", "trạng_thái", "tổng", "expected_delivery", "approved_by", "approved_at",
                        "created_at"]], hide_index=True, use_container_width=True)
+    blocked = S.blocked_lines()
+    if blocked:
+        with st.expander(f"⚠ {len(blocked)} mặt hàng cần đặt nhưng chưa có trong đơn, cần bạn quyết định"):
+            st.dataframe(pd.DataFrame(blocked).assign(
+                reasons=["; ".join(BLOCK_REASONS[x] for x in b["reasons"]) for b in blocked]),
+                hide_index=True, use_container_width=True)
     if view.empty:
         return
     po_id = st.selectbox("Xem chi tiết đơn", view["po_id"])
@@ -201,39 +263,132 @@ def page_orders():
                          cờ=", ".join(json.loads(l["flags_json"] or "[]"))))
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     st.caption("Q thô = S − IP; S = nhu cầu dự báo trong (lead time + chu kỳ) + tồn an toàn; sau đó làm tròn thùng, MOQ, hạn dùng, ngân sách.")
-    editable = po["status"] in ("draft", "pending_approval")
+    editable = po["status"] in ("draft", "pending_approval") and identity.can("edit")
     if editable:
         with st.expander("✏️ Sửa số lượng"):
             names = {l["sku_id"]: l["name"] for l in po["lines"]}
             sku = st.selectbox("Dòng", list(names), format_func=lambda s: names[s])
-            packs = st.number_input("Số thùng", min_value=0.0, step=1.0)
+            current = next(l for l in po["lines"] if l["sku_id"] == sku)
+            packs = st.number_input("Số thùng", min_value=0.0, step=1.0,
+                                    value=float(current["final_qty"] / current["pack_size"]),
+                                    key=f"packs:{po_id}:{sku}:{po['version']}")
             if st.button("Lưu"):
                 try:
                     r = S.update_po_line(po_id, sku, packs, "pack", actor=user)
-                    st.success(f"{r['name']}: {r['old_qty']:.0f} → {r['new_qty']:.0f}")
+                    st.session_state.flash = f"{r['name']}: {r['old_qty']:.0f} → {r['new_qty']:.0f}"
+                    st.rerun()
                 except GuardrailError as e:
                     st.error(str(e))
     c1, c2, c3 = st.columns(3)
-    if c1.button("✅ Duyệt", disabled=not editable):
+    if c1.button("✅ Duyệt", disabled=not editable or not identity.can("approve")):
         try:
-            S.approve(po_id, user)
-            st.success("Đã duyệt")
+            S.approve(po_id, user, expected_version=int(po['version']))
+            st.session_state.flash = "Đã duyệt; đơn chưa được gửi nhà cung cấp"
+            st.rerun()
         except GuardrailError as e:
             st.error(str(e))
-    if c2.button("❌ Từ chối", disabled=po["status"] in ("sent", "received", "cancelled")):
+    if c2.button("❌ Từ chối", disabled=not identity.can("approve") or po["status"] in ("sent", "received", "cancelled")):
         try:
             S.reject(po_id, user)
-            st.warning("Đã từ chối")
+            st.session_state.flash = "Đã từ chối"
+            st.rerun()
         except GuardrailError as e:
             st.error(str(e))
-    if c3.button("📤 Gửi NCC", disabled=po["status"] != "approved"):
+    if c3.button("📤 Gửi NCC", disabled=po["status"] != "approved" or not identity.can("send")):
         try:
-            st.info(S.send_po_to_supplier(po_id, actor=user))
+            from src.notify.channels import make_notifier
+            result = S.send_po_to_supplier(po_id, make_notifier(S.settings), actor=user)
+            st.session_state.flash = "Đã gửi đơn" if result["status"] == "sent" else "Đã xuất file; chưa gửi cho nhà cung cấp"
+            st.rerun()
         except GuardrailError as e:
             st.error(str(e))
     st.subheader("Lịch sử duyệt")
     h = S.po_history(po_id)
-    st.dataframe(h[["ts", "event", "actor", "detail_json"]], hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame({'Thời điểm': h['ts'], 'Thao tác': h['event'].map(EVENT_VI).fillna(h['event']),
+                              'Người thực hiện': h['actor']}), hide_index=True, use_container_width=True)
+    with st.expander('Chi tiết đối soát và số liệu trước/sau'):
+        st.dataframe(h[['ts', 'detail_json']], hide_index=True, use_container_width=True)
+
+
+def page_receipts():
+    st.header("Nhận hàng")
+    orders = S.list_pos("sent")
+    if orders.empty:
+        st.info("Chưa có đơn đang chờ nhận")
+        return
+    po_id = st.selectbox("Đơn đang giao", orders['po_id'])
+    po = S.get_po(po_id)
+    rows = [{"SKU": l['sku_id'], "Tên hàng": l['name'], "Đơn vị": l['unit'], "Đã đặt": l['final_qty'],
+             "Đã nhận": float(l['received_qty']) if pd.notna(l['received_qty']) else 0, "Nhận lần này": 0.0}
+            for l in po['lines']]
+    st.caption("Nhập lượng nhận trong lần giao này. Dòng để 0 sẽ tiếp tục chờ giao.")
+    with st.form(f"receive:{po_id}:{po['version']}"):
+        edited = st.data_editor(pd.DataFrame(rows), hide_index=True, use_container_width=True,
+                               disabled=["SKU", "Tên hàng", "Đơn vị", "Đã đặt", "Đã nhận"],
+                               column_config={"Nhận lần này": st.column_config.NumberColumn(min_value=0)})
+        if st.form_submit_button("Xác nhận nhập kho"):
+            token = st.session_state.setdefault(f"receipt:{po_id}:{po['version']}", "RC-" + uuid.uuid4().hex)
+            try:
+                values = {r['SKU']: float(r['Nhận lần này']) for r in edited.to_dict('records')}
+                result = S.record_receipt(po_id, values, actor=user, receipt_id=token)
+                st.session_state.flash = "Đã nhận đủ đơn" if result['status'] == 'received' else "Đã nhập kho; phần thiếu tiếp tục chờ giao"
+                st.rerun()
+            except GuardrailError as exc:
+                st.error(str(exc))
+
+
+def page_data():
+    from src.etl.connectors import ConnectorError, import_rows, validate_rows
+    st.header("Nhập CSV")
+    table = st.selectbox("Loại dữ liệu", ['sales', 'inventory_snapshots', 'products', 'suppliers', 'supplier_products'])
+    st.caption("sales cần id giao dịch ổn định, sku_id, sold_at, qty, unit_price. Tồn kho cần sku_id, snapshot_date, on_hand; on_order do PO quản lý.")
+    upload = st.file_uploader("Chọn CSV UTF-8 (tối đa 10 MB)", type=['csv'])
+    if upload is None:
+        return
+    if upload.size > 10 * 1024 * 1024:
+        st.error("File vượt giới hạn 10 MB")
+        return
+    try:
+        frame = pd.read_csv(upload, dtype={'id': str, 'sku_id': str, 'supplier_id': str})
+        st.write(f"{len(frame)} dòng; xem trước tối đa 30 dòng")
+        st.dataframe(frame.head(30), hide_index=True, use_container_width=True)
+        confirm = st.checkbox("Tôi đã kiểm tra nguồn và nội dung; cập nhật theo khóa, không xóa dữ liệu khác")
+        if st.button("Kiểm tra và nhập", disabled=not confirm):
+            if table in ('sales', 'inventory_snapshots'):
+                validate_rows(S.conn, {table: frame})
+                count = import_rows(S.conn, {table: frame})
+                S.log('manual', 'csv_import', None, {'table': table, 'rows': count}, user_action=user)
+            else:
+                count = S.update_master_data(table, frame, user, create=True)
+            st.success(f"Đã cập nhật {count} dòng")
+    except (ValueError, ConnectorError, GuardrailError) as exc:
+        st.error(str(exc))
+
+
+def page_operations():
+    st.header("Vận hành và đối soát")
+    st.subheader("Các lần chạy")
+    st.dataframe(S.q("SELECT job_key,status,started_at,finished_at,error FROM jobs ORDER BY started_at DESC LIMIT 100"), hide_index=True)
+    st.subheader("Đồng bộ dữ liệu")
+    st.dataframe(S.q("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 100"), hide_index=True)
+    st.subheader("Xử lý Telegram")
+    st.dataframe(S.q("SELECT * FROM telegram_updates ORDER BY update_id DESC LIMIT 100"), hide_index=True)
+    st.subheader("Gửi đơn")
+    dispatches = S.q("SELECT po_id,status,channel,updated_at,provider_id,error FROM dispatches ORDER BY updated_at DESC LIMIT 100")
+    st.dataframe(dispatches, hide_index=True)
+    pending = dispatches[dispatches['status'].isin(['exported', 'sending', 'unknown'])]
+    if not pending.empty:
+        with st.form('reconcile'):
+            po_id = st.selectbox("Đơn cần đối soát", pending['po_id'])
+            delivered = st.radio("Kết quả đã kiểm tra với NCC", ['Chưa nhận được đơn', 'Đã nhận được đơn'])
+            evidence = st.text_input("Bằng chứng hoặc ghi chú liên hệ NCC")
+            if st.form_submit_button("Lưu kết quả đối soát"):
+                try:
+                    S.reconcile_dispatch(po_id, delivered == 'Đã nhận được đơn', user, evidence)
+                    st.session_state.flash = "Đã đối soát; vui lòng xem trạng thái đơn mới"
+                    st.rerun()
+                except GuardrailError as exc:
+                    st.error(str(exc))
 
 
 # ============================================================================ 4. cấu hình
@@ -343,7 +498,7 @@ def page_eval():
                             use_container_width=True)
             st.dataframe(ov.round(3), hide_index=True)
         for n, t in [("backtest_by_abc.csv", "Theo ABC"), ("backtest_by_class.csv", "Theo kiểu nhu cầu"),
-                     ("backtest_tet_season.csv", "Mùa Tết")]:
+                     ("backtest_tet_season.csv", "Mùa Tết (giai đoạn chọn mô hình, không độc lập)")]:
             d = _csv(n)
             if d is not None:
                 st.write(f"**{t}**")
@@ -352,9 +507,11 @@ def page_eval():
         sim = _csv("simulation_results.csv")
         if sim is not None:
             st.dataframe(sim.round(4), hide_index=True, use_container_width=True)
-            m = sim.melt(id_vars="policy", value_vars=["fill_rate", "stockout_rate", "days_of_inventory"])
-            st.altair_chart(alt.Chart(m).mark_bar().encode(x="policy:N", y="value:Q", color="policy:N",
-                                                           column="variable:N"))
+            for budget, g in sim.groupby(sim.get("weekly_budget", pd.Series(0.0, index=sim.index))):
+                st.write("**Ngân sách/tuần:** " + (fmt_vnd(budget) if budget else "không giới hạn"))
+                m = g.melt(id_vars="policy", value_vars=["fill_rate", "stockout_rate", "days_of_inventory"])
+                st.altair_chart(alt.Chart(m).mark_bar().encode(x="policy:N", y="value:Q", color="policy:N",
+                                                               column="variable:N"))
     with t3:
         for name in sorted(RESULTS_DIR.glob("eval_metrics_*.csv")):
             st.write(f"**{name.stem.replace('eval_metrics_', 'LLM: ')}**")
@@ -391,7 +548,40 @@ def page_chat():
         st.chat_message("assistant").write(res.text)
         st.caption("Tool: " + " → ".join(c["name"] for c in res.tool_calls))
         st.session_state.history += [{"role": "user", "content": q}, {"role": "assistant", "content": res.text}]
+    pending = S.pending_actions()
+    if pending:
+        st.subheader("Phiếu chờ xác nhận")
+    for p in pending:
+        pid = p["proposal_id"]
+        with st.container(border=True):
+            st.write(f"📝 Phiếu {pid} – chưa thực hiện")
+            st.text(proposal_text(p))  # st.text: tên hàng không được hiểu là Markdown
+            for w in p["warnings"]:
+                st.warning(w)
+            c1, c2 = st.columns(2)
+            required = {"record_receipt": "receive", "send_po_to_supplier": "send", "update_po_line": "edit"}[p["tool"]]
+            confirm = c1.button("✅ Xác nhận", key=f"confirm_{pid}", disabled=not identity.can(required))
+            if c2.button("❌ Hủy phiếu", key=f"cancel_{pid}", disabled=not identity.can(required)) or confirm:
+                try:
+                    if confirm:
+                        S.confirm_action(pid, user)
+                        result = f"✅ Đã thực hiện phiếu {pid}."
+                    else:
+                        S.cancel_action(pid, user)
+                        result = f"❌ Đã hủy phiếu {pid}, dữ liệu không đổi."
+                except Exception as e:
+                    result = f"⚠ Không thực hiện được phiếu {pid}: {e}"
+                st.session_state.history += [
+                    {"role": "user", "content": f"(Bấm {'Xác nhận' if confirm else 'Hủy'} phiếu {pid})"},
+                    {"role": "assistant", "content": result}]
+                st.rerun()
 
 
-{"Tổng quan tồn kho": page_inventory, "Dự báo": page_forecast, "Đơn đặt hàng": page_orders, "Cấu hình": page_config,
- "Nhật ký agent": page_logs, "Đánh giá hệ thống": page_eval, "Chat thử": page_chat}[page]()
+try:
+    if 'flash' in st.session_state:
+        st.success(st.session_state.pop('flash'))
+    {"Tổng quan tồn kho": page_inventory, "Dự báo": page_forecast, "Đơn đặt hàng": page_orders,
+     "Nhận hàng": page_receipts, "Dữ liệu": page_data, "Vận hành": page_operations, "Cấu hình": page_config,
+     "Nhật ký agent": page_logs, "Đánh giá hệ thống": page_eval, "Chat thử": page_chat}[page]()
+finally:
+    S.close()

@@ -19,8 +19,9 @@ def test_api_endpoints(service, monkeypatch):
     assert r["pending"]
     po_id = r["pending"][0]
     assert c.post(f"/purchase-orders/{po_id}/send").status_code == 400  # chưa duyệt
-    assert c.post(f"/purchase-orders/{po_id}/approve", headers={"X-User": "agent"}).status_code == 400
+    # X-User không còn là nguồn danh tính; chế độ demo dùng tài khoản demo đã xác định.
     assert c.post(f"/purchase-orders/{po_id}/approve", headers={"X-User": "quan_ly"}).json()["status"] == "approved"
     assert c.post(f"/purchase-orders/{po_id}/send").json()["status"] == "sent"
     chat = c.post("/chat", json={"message": "Mặt hàng nào sắp hết?"}).json()
-    assert "reply" in chat
+    assert "reply" in chat and chat["proposals"] == []
+    assert not [r.path for r in api.app.routes if "confirm" in r.path]  # API chưa đăng nhập: không cho xác nhận

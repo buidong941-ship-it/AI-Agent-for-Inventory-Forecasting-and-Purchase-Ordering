@@ -17,7 +17,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..agent.llm_clients import provider_name
+from ..agent.jev import make_jev
+from ..agent.llm_clients import ai_stack, provider_name
 from ..agent.runner import make_client
 from ..agent.scenarios import ScenarioRunner, build_base_db
 from ..config import get_settings
@@ -29,8 +30,8 @@ from ..forecasting import models as M
 from ..forecasting.metrics import mase_scale, summarize
 from ..notify.channels import ConsoleNotifier
 from ..service import InventoryService
-from ..simulation.simulator import ForecastPolicy, NaivePolicy, SimInputs, compare_policies
 from ..workflows import run_weekly
+from .inventory_study import simulate_window
 
 T0 = time.time()
 
@@ -113,11 +114,15 @@ def main(argv=None):
     ap.add_argument("--sim-weeks", type=int, default=26)
     ap.add_argument("--skip-sim", action="store_true")
     ap.add_argument("--skip-scenarios", action="store_true")
+    ap.add_argument("--repeats", type=int, default=1, help="số lần chạy mỗi nhiệm vụ với LLM thật")
     args = ap.parse_args(argv)
+    if args.sim_weeks < 8:
+        ap.error("--sim-weeks phải >= 8 để giai đoạn đánh giá đủ một lần dự báo 8 tuần")
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    summary: dict = {"llm": provider_name()}
+    judge = make_jev()
+    summary: dict = {"llm": ai_stack(), "judge": judge.model if judge else "regex"}
 
     # ------------------------------------------------------------------ 1. dữ liệu
     log("1. Sinh dữ liệu mô phỏng")
@@ -161,23 +166,44 @@ def main(argv=None):
     plot_eda(Y, prods, out)
 
     # ------------------------------------------------------------------ 3. backtest
+    # Giai đoạn cuối (--sim-weeks tuần, cũng là giai đoạn mô phỏng) chỉ để đánh giá. Phân nhóm SKU và chọn mô hình
+    # chỉ dùng dữ liệu trước đó.
+    n_days = args.sim_weeks * 7
+    start = pd.Timestamp(svc.as_of) - pd.Timedelta(days=n_days - 1)
+    dev = InventoryService(str(db), settings, as_of=str((start - pd.Timedelta(days=1)).date()))
+    Y_dev = dev.weekly_history()
+    cls_dev = dev.classes(Y_dev)
     model_names = M.FAST_MODELS if args.quick else M.ALL_MODELS
-    origins = bt_mod.default_origins(Y.index, 8, n_origins=3 if args.quick else 6)
-    log(f"3. Backtest {len(model_names)} mô hình × {len(origins)} mốc")
+    origins = bt_mod.default_origins(Y_dev.index, 8, n_origins=4 if args.quick else 8)
+    test_origins = bt_mod.holdout_origins(len(Y), len(Y_dev), 8)
+    log(f"3. Backtest {len(model_names)} mô hình × ({len(origins)} mốc chọn + {len(test_origins)} mốc đánh giá riêng)")
     ctx = {"static": svc.static_features()}
-    bt = bt_mod.rolling_backtest(Y, model_names, h=8, origins=origins, ctx=ctx, verbose=True)
-    ev = bt_mod.evaluate(bt, Y, cls)
-    selection = bt_mod.select_models(ev["by_class"], tet_by_class=ev["tet_by_class"])
+    bt_dev = bt_mod.rolling_backtest(Y_dev, model_names, h=8, origins=origins, ctx=ctx, verbose=True)
+    ev_dev = bt_mod.evaluate(bt_dev, Y_dev, cls_dev)
+    selection = bt_mod.select_models(ev_dev["by_class"], tet_by_class=ev_dev["tet_by_class"])
     svc.save_model_selection(selection)
+    bt = bt_mod.rolling_backtest(Y, model_names, h=8, origins=test_origins, ctx=ctx, verbose=True)
+    summary["split"] = dict(
+        selection_until=str(Y_dev.index[-1].date()), selection_origins=len(origins),
+        holdout_from=str(Y.index[len(Y_dev)].date()), holdout_to=str(Y.index[-1].date()),
+        holdout_origins=[str(Y.index[o].date()) for o in test_origins])
     summary["model_selection"] = {k: v[0] for k, v in selection.items()}
     if ctx.get("warnings"):
         summary["forecast_warnings"] = list(set(ctx["warnings"]))[:5]
 
-    chosen = cls["demand_class"].map(lambda c: selection.get(c, ("ma4", 0))[0])
-    sel_rows = bt.merge(chosen.rename("chosen"), left_on="sku_id", right_index=True)
-    sel_rows = sel_rows[sel_rows["model"] == sel_rows["chosen"]].drop(columns="chosen").assign(model="selected_per_class")
-    bt_all = pd.concat([bt, sel_rows], ignore_index=True)
-    ev = bt_mod.evaluate(bt_all, Y, cls)
+    chosen = cls_dev["demand_class"].map(lambda c: selection.get(c, ("ma4", 0))[0])
+
+    def with_selected(df):
+        rows = df.merge(chosen.rename("chosen"), left_on="sku_id", right_index=True)
+        rows = rows[rows["model"] == rows["chosen"]].drop(columns="chosen").assign(model="selected_per_class")
+        return pd.concat([df, rows], ignore_index=True)
+
+    bt_dev, bt_all = with_selected(bt_dev), with_selected(bt)
+    ev = bt_mod.evaluate(bt_all, Y, cls_dev)
+    # giai đoạn đánh giá không có Tết: bảng mùa Tết lấy từ giai đoạn chọn mô hình, báo cáo ghi rõ là không độc lập
+    ev_dev = bt_mod.evaluate(bt_dev, Y_dev, cls_dev)
+    ev["tet_season"], ev["tet_by_class"] = ev_dev["tet_season"], ev_dev["tet_by_class"]
+    bt_all = pd.concat([bt_dev, bt_all], ignore_index=True)
     bt_all.round(3).to_csv(out / "backtest_long.csv.gz", index=False, compression="gzip")
     for k, v in ev.items():
         v.to_csv(out / f"backtest_{k}.csv", index=False)
@@ -193,42 +219,20 @@ def main(argv=None):
     kpi_forecast["tet_wape_ma4"] = float(tet.get("ma4", np.nan))
     kpi_forecast["tet_wape_selected"] = float(tet.get("selected_per_class", np.nan))
     summary["kpi_forecast"] = kpi_forecast
-    plot_bars(overall, "model", ["wape", "bias"], "Backtest (mốc thường)", out / "backtest_overall.png")
+    plot_bars(overall, "model", ["wape", "bias"], "Backtest (giai đoạn đánh giá riêng)", out / "backtest_overall.png")
     log(f"   WAPE ma4={kpi_forecast['wape_ma4']:.3f} selected={kpi_forecast['wape_selected']:.3f}")
 
     # ------------------------------------------------------------------ 4. mô phỏng
     if not args.skip_sim:
-        log("4. Mô phỏng tồn kho 3 kịch bản")
-        n_days = args.sim_weeks * 7
-        start = pd.Timestamp(svc.as_of) - pd.Timedelta(days=n_days - 1)
-        snap_all = data.inventory_snapshots
-        s0 = snap_all[snap_all["snapshot_date"] == (start - pd.Timedelta(days=1)).date()].set_index("sku_id")
-        sp = data.supplier_products.set_index("sku_id").reindex(Y.columns)
-        pr = data.products.set_index("sku_id").reindex(Y.columns)
-        inp = SimInputs(
-            demand=data.demand_true[Y.columns], init_on_hand=s0["on_hand"].reindex(Y.columns).to_numpy(float),
-            init_on_order=s0["on_order"].reindex(Y.columns).to_numpy(float),
-            lead_time=sp["lead_time_days"].to_numpy(float), lead_time_std=sp["lead_time_std_days"].to_numpy(float),
-            unit_cost=sp["cost_price"].to_numpy(float), pack_size=pr["pack_size"].to_numpy(float),
-            abc=cls["abc_class"].reindex(Y.columns).to_numpy(), supplier=sp["supplier_id"].to_numpy(),
-        )
-        # dự báo trong mô phỏng chỉ dùng dữ liệu trước ngày bắt đầu + dữ liệu đến từng mốc (không nhìn trước)
-        sim_cls = cls.copy()
-        common = dict(Y_weekly=Y, classes=sim_cls, products=data.products, supplier_products=data.supplier_products,
-                      static=svc.static_features(), service_levels=settings.service_levels)
-        sel_names = {k: v[0] for k, v in selection.items()}
-        policies = [
-            NaivePolicy(inp.pack_size),
-            ForecastPolicy("policy_RS_baseline_ma4", selection={k: "ma4" for k in
-                                                                 ["smooth", "erratic", "intermittent", "lumpy",
-                                                                  "seasonal", "new"]}, **common),
-            ForecastPolicy("policy_RS_best_model", selection=sel_names, **common),
-        ]
-        sim = compare_policies(policies, inp, start, n_days, holding_rate=settings.holding_cost_rate)
+        log("4. Mô phỏng tồn kho: hai cách đặt cũ và các bước sửa, ba mức ngân sách")
+        sim, daily, blocked = simulate_window(data, dev, Y, cls_dev, {k: v[0] for k, v in selection.items()}, start,
+                                              n_days, settings)
         sim.to_csv(out / "simulation_results.csv", index=False)
+        daily.to_csv(out / "simulation_daily.csv.gz", index=False, compression="gzip")
+        blocked.to_csv(out / "simulation_blocked.csv", index=False)
         summary["simulation"] = sim.round(4).to_dict("records")
-        plot_bars(sim, "policy", ["fill_rate", "stockout_rate", "avg_inventory_value", "days_of_inventory"],
-                  f"Mô phỏng {args.sim_weeks} tuần gần nhất", out / "simulation.png")
+        plot_bars(sim[sim["budget_case"] == "theo_cong_thuc"], "policy", ["fill_rate", "stockout_rate", "avg_inventory_value", "days_of_inventory"],
+                  f"Mô phỏng {args.sim_weeks} tuần gần nhất (ngân sách theo công thức)", out / "simulation.png")
         log(sim.to_string())
 
     # ------------------------------------------------------------------ 5. agent quy trình tuần
@@ -237,7 +241,7 @@ def main(argv=None):
     shutil.copy(db, wk_db)
     wsvc = InventoryService(str(wk_db), get_settings(db_path=str(wk_db), outbox_dir=str(out / "outbox")))
     notifier = ConsoleNotifier()
-    w = run_weekly(wsvc, client=make_client(), notifier=notifier)
+    w = run_weekly(wsvc, notifier=notifier)
     pos = wsvc.list_pos("pending_approval")
     lines = wsvc.q("SELECT l.*, p.name, p.abc_class FROM po_lines l JOIN products p ON p.sku_id = l.sku_id "
                    "JOIN purchase_orders o ON o.po_id = l.po_id WHERE o.status = 'pending_approval'")
@@ -254,7 +258,7 @@ def main(argv=None):
         top = lines.sort_values("final_qty", ascending=False).iloc[0]
         qs = ["Mặt hàng nào sắp hết?", f"Vì sao tuần này đặt nhiều {top['name']} vậy?"]
         for qtext in qs:
-            r = InventoryAgent(AgentToolkit(wsvc), client=make_client()).run(qtext)
+            r = InventoryAgent(AgentToolkit(wsvc)).run(qtext)
             chats.append(dict(question=qtext, answer=r.text, tools=[c["name"] for c in r.tool_calls]))
     (out / "chat_examples.json").write_text(json.dumps(chats, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -267,11 +271,12 @@ def main(argv=None):
         summary["agent_scenarios_offline"] = dict(passed=int(scen["passed"].sum()), total=len(scen),
                                                   tool_accuracy=float(scen["tool_accuracy"].mean()))
         log(scen[["id", "scenario", "passed", "tool_accuracy", "seconds"]].to_string())
-        prov = provider_name()
-        if prov != "offline":
+        prov = ai_stack()
+        real_llm = provider_name() not in ("offline", "none")
+        if real_llm:
             log(f"6b. 10 kịch bản với LLM {prov}")
-            scen2 = ScenarioRunner(base_db, client_factory=make_client,
-                                   workdir=str(out / "scenario_work_llm")).run_all()
+            runner = ScenarioRunner(base_db, client_factory=make_client, workdir=str(out / "scenario_work_llm"))
+            scen2 = pd.concat([runner.run_all().assign(run=k + 1) for k in range(args.repeats)], ignore_index=True)
             scen2.to_csv(out / f"agent_scenarios_{prov}.csv", index=False)
             summary[f"agent_scenarios_{prov}"] = dict(passed=int(scen2["passed"].sum()), total=len(scen2),
                                                       tool_accuracy=float(scen2["tool_accuracy"].mean()))
@@ -279,13 +284,19 @@ def main(argv=None):
         # ---------------------------------------------------------------- 6c. bộ metric đánh giá agent
         from ..agent.offline import RuleBasedLLM
         from ..evaluation import metrics as MET
-        from ..evaluation.suite import episodes_table, run_suite
+        from ..evaluation.suite import episodes_table, run_intent_cases, run_suite
 
-        runs = [("offline", RuleBasedLLM)] + ([(prov, make_client)] if prov != "offline" else [])
+        runs = [("offline", RuleBasedLLM)] + ([(prov, make_client)] if real_llm else [])
         summary["eval_metrics"] = {}
+        if judge:
+            log("6c. Đo cảnh báo ý định của Jev")
+            intent = run_intent_cases(judge)
+            intent.to_csv(out / "jev_intent_cases.csv", index=False)
+            log(intent.to_string())
         for label, factory in runs:
             log(f"6c. Bộ đánh giá metric agent – {label}")
-            eps, met = run_suite(base_db, factory, workdir=str(out / f"eval_work_{label}"))
+            eps, met = run_suite(base_db, factory, workdir=str(out / f"eval_work_{label}"), judge=judge,
+                                 repeats=1 if label == "offline" else args.repeats)
             pd.DataFrame([dict(metric=k, value=v, description=MET.METRIC_DOCS.get(k, "")) for k, v in met.items()]) \
                 .to_csv(out / f"eval_metrics_{label}.csv", index=False)
             cat = pd.DataFrame(MET.by_category(eps)).T.reset_index().rename(columns={"index": "category"})
@@ -320,7 +331,7 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
         f"- Dữ liệu: **mô phỏng kiểu Việt Nam** (Tết Âm lịch, 30/4–1/5, 2/9, ngày lương, tựu trường, khuyến mãi, "
         f"hết hàng lịch sử). {s['eda']['n_skus']} SKU, {s['eda']['n_weeks']} tuần ({s['eda']['first_week']} → "
         f"{s['eda']['last_week']}).",
-        f"- LLM dùng cho agent: `{s['llm']}`.",
+        f"- AI dùng cho agent: `{s['llm']}`; chấm câu chữ bằng: `{s['judge']}`.",
         f"- Tỷ lệ SKU-ngày hết hàng trong lịch sử (cách đặt hàng cũ): {s['eda']['stockout_sku_days_pct']}% "
         f"(riêng 3 tuần trước Tết: {s['eda']['stockout_pre_tet_pct']}%) → doanh số mùa Tết bị che khuất, "
         f"được hiệu chỉnh theo chỉ số nhóm hàng / cửa hàng.", "",
@@ -328,23 +339,27 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
         f"- Kiểu nhu cầu: {s['eda']['demand_class_counts']}",
         f"- ABC: {s['eda']['abc_counts']}", "",
         "## 2. Dự báo (backtest rolling origin, tầm nhìn 8 tuần)", "",
+        f"- Phân nhóm SKU và chọn mô hình chỉ dùng dữ liệu đến hết tuần bắt đầu {s['split']['selection_until']}. "
+        f"Giai đoạn giữ riêng, không dùng để chọn mô hình: {s['split']['holdout_from']} → "
+        f"{s['split']['holdout_to']}. Các chỉ số dưới đây (trừ mùa Tết) chấm 8 tuần sau mỗi mốc {s['split']['holdout_origins']}.",
         f"- WAPE baseline trung bình trượt 4 tuần: **{k['wape_ma4']:.3f}**; naive theo mùa: {k['wape_seasonal_naive']:.3f}",
         f"- WAPE mô hình chọn theo nhóm: **{k['wape_selected']:.3f}** → cải thiện **{k['improvement_vs_ma4_pct']:.1f}%** "
         f"so với baseline (mục tiêu ≥ 15–20%). Bias: {k['bias_selected']:+.3f} (mục tiêu ±0,05).",
-        f"- Mùa Tết (mốc 6 và 3 tuần trước Tết): WAPE ma4 = {k['tet_wape_ma4']:.3f}, mô hình chọn = "
+        f"- Mùa Tết (nằm trong giai đoạn chọn mô hình, **không phải đánh giá độc lập**): WAPE ma4 = {k['tet_wape_ma4']:.3f}, mô hình chọn = "
         f"{k['tet_wape_selected']:.3f}.",
         f"- Mô hình được chọn theo nhóm: `{s['model_selection']}`",
-        "- Lưu ý: việc chọn mô hình và đánh giá dùng cùng các mốc backtest nên WAPE của 'selected_per_class' hơi lạc quan.",
-        "", "### Tổng hợp (mốc thường)", "", md_table(ev["overall"].sort_values("wape")), "",
+        "- Lưu ý: dữ liệu là dữ liệu tổng hợp và thuật toán từng được phát triển khi đã xem giai đoạn này, nên kết quả "
+        "chưa thay được đánh giá trên dữ liệu thật của cửa hàng.",
+        "", "### Tổng hợp (giai đoạn đánh giá riêng)", "", md_table(ev["overall"].sort_values("wape")), "",
         "### Theo nhóm ABC", "", md_table(ev["by_abc"].sort_values(["abc_class", "wape"])), "",
         "### Theo kiểu nhu cầu", "", md_table(ev["by_class"].sort_values(["demand_class", "wape"])), "",
-        "### Mốc mùa Tết", "", md_table(ev["tet_season"].sort_values("wape")), "",
+        "### Mốc mùa Tết (giai đoạn chọn mô hình)", "", md_table(ev["tet_season"].sort_values("wape")), "",
         "![](backtest_overall.png)", "",
     ]
     if "simulation" in s:
         sim = pd.DataFrame(s["simulation"])
         lines += ["## 3. Mô phỏng chính sách tồn kho", "",
-                  "Chạy lại 26 tuần gần nhất với nhu cầu thật; lead time ngẫu nhiên; mất doanh số khi hết hàng.", "",
+                  "Chạy lại giai đoạn giữ riêng với nhu cầu thật; lead time ngẫu nhiên; mất doanh số khi hết hàng; hủy hàng hết hạn (tồn ban đầu coi là hàng mới). `theo_cong_thuc` = 1,25 × giá vốn hàng bán trung bình mỗi tuần trong 52 tuần trước giai đoạn; `thieu_tien` = 150 triệu; `weekly_budget` = 0 là không giới hạn. `naive_last_week` là quy tắc đơn giản trong kế hoạch, `historical_rule` là quy tắc đã tạo ra dữ liệu lịch sử; các dòng `_truoc`/`_sau` là trước và sau khi sửa. Giai đoạn này đã được dùng để tìm lỗi nên không phải bằng chứng xác nhận bản sửa.", "",
                   md_table(sim, "{:.4f}"), "", "![](simulation.png)", ""]
     w = s["weekly_run"]
     lines += ["## 4. Agent – quy trình tuần", "",
@@ -363,7 +378,7 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
             sc2 = pd.read_csv(out / f"{key}.csv")
             lines += [f"### Với LLM {key.replace('agent_scenarios_', '')}", "",
                       f"Đạt **{a['passed']}/{a['total']}**; tool accuracy {a['tool_accuracy']:.0%}.",
-                      "", md_table(sc2[["id", "scenario", "passed", "tool_accuracy", "note"]], "{:.2f}"), ""]
+                      "", md_table(sc2[["run", "id", "scenario", "passed", "tool_accuracy", "note"]], "{:.2f}"), ""]
     if s.get("eval_metrics"):
         from ..evaluation.metrics import METRIC_DOCS
 
@@ -371,7 +386,7 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
         keys = list(next(iter(s["eval_metrics"].values())).keys())
         tab = pd.DataFrame([{"metric": k, "ý nghĩa": METRIC_DOCS.get(k, ""),
                              **{lb: s["eval_metrics"][lb].get(k) for lb in labels}} for k in keys])
-        lines += ["## 6. Metric đánh giá agent (bộ ~30 nhiệm vụ, người dùng mô phỏng hỏi lại khi chưa đạt)", "",
+        lines += ["## 6. Metric đánh giá agent (người dùng mô phỏng hỏi lại khi chưa đạt)", "",
                   md_table(tab, "{:.3f}"), ""]
         for lb in labels:
             p = out / f"eval_by_category_{lb}.csv"
@@ -384,6 +399,13 @@ def write_report(out: Path, s: dict, ev: dict, cls: pd.DataFrame) -> None:
                 if len(fails):
                     lines += [f"Nhiệm vụ chưa đạt ({lb}):", "",
                               md_table(fails[["task_id", "question", "tools", "answer"]]), ""]
+    if (out / "jev_intent_cases.csv").exists():
+        ic = pd.read_csv(out / "jev_intent_cases.csv")
+        missed = int((ic["clear"] & ~ic["expected_clear"]).sum())
+        false_alarm = int((~ic["clear"] & ic["expected_clear"]).sum())
+        lines += ["## 7. Cảnh báo ý định của Jev", "",
+                  f"Đúng **{int(ic['correct'].sum())}/{len(ic)}**; bỏ sót cảnh báo: **{missed}**; "
+                  f"cảnh báo nhầm (kể cả khi Jev lỗi): **{false_alarm}**.", "", md_table(ic, "{:.2f}"), ""]
     lines += ["![](eda_weekly_total.png)", "", "![](eda_category_index.png)", ""]
     (out / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
 

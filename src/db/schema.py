@@ -69,9 +69,50 @@ CREATE TABLE IF NOT EXISTS po_events(
 CREATE TABLE IF NOT EXISTS app_config(
   key TEXT PRIMARY KEY, value TEXT, updated_by TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS pending_actions(
+  id TEXT PRIMARY KEY, created_at TEXT, run_id TEXT, tool TEXT, po_id TEXT, target TEXT, summary TEXT,
+  payload_json TEXT, warnings_json TEXT, check_json TEXT, status TEXT, resolved_by TEXT, resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_pending_target ON pending_actions(target, status);
+CREATE TABLE IF NOT EXISTS text_checks(
+  text TEXT PRIMARY KEY, score REAL
+);
 CREATE TABLE IF NOT EXISTS agent_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, run_id TEXT, step TEXT, tool_name TEXT,
   input_json TEXT, output_json TEXT, user_action TEXT
+);
+CREATE TABLE IF NOT EXISTS dispatches(
+  po_id TEXT PRIMARY KEY REFERENCES purchase_orders(po_id), status TEXT NOT NULL,
+  channel TEXT, recipient TEXT, text TEXT, actor TEXT, updated_at TEXT,
+  provider_id TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS receipts(
+  receipt_id TEXT PRIMARY KEY, po_id TEXT NOT NULL REFERENCES purchase_orders(po_id),
+  created_at TEXT NOT NULL, actor TEXT NOT NULL, payload_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_events(
+  id INTEGER PRIMARY KEY, reference TEXT NOT NULL, sku_id TEXT NOT NULL,
+  event TEXT NOT NULL, qty REAL NOT NULL, created_at TEXT NOT NULL, actor TEXT NOT NULL,
+  UNIQUE(reference, sku_id, event)
+);
+CREATE TABLE IF NOT EXISTS jobs(
+  job_key TEXT PRIMARY KEY, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
+  result_json TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS approval_batches(id TEXT PRIMARY KEY, po_ids TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS source_sales(
+  source TEXT NOT NULL, external_id TEXT NOT NULL, sale_id INTEGER NOT NULL,
+  PRIMARY KEY(source, external_id)
+);
+CREATE TABLE IF NOT EXISTS sync_runs(
+  id INTEGER PRIMARY KEY, source TEXT, created_at TEXT, rows INTEGER, status TEXT, error TEXT
+);
+CREATE TABLE IF NOT EXISTS data_revisions(name TEXT PRIMARY KEY, version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS forecast_classes(
+  run_id TEXT, sku_id TEXT, abc_class TEXT, demand_class TEXT, PRIMARY KEY(run_id,sku_id)
+);
+CREATE TABLE IF NOT EXISTS telegram_updates(
+  update_id INTEGER PRIMARY KEY, status TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 """
 
@@ -84,22 +125,56 @@ DATA_TABLES = [
 def connect(db_path: str) -> sqlite3.Connection:
     if db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn = sqlite3.connect(db_path, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 30000")
     return conn
 
 
 def init_db(conn: sqlite3.Connection) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > 4:
+        raise ValueError("Phiên bản CSDL mới hơn ứng dụng; không được tự hạ phiên bản")
+    if version == 4:
+        return
     conn.executescript(DDL)
+    for table, columns in {
+        "purchase_orders": {"version": "INTEGER NOT NULL DEFAULT 0", "budget_week": "TEXT"},
+        "po_lines": {"pack_size": "INTEGER", "unit": "TEXT"},
+        "forecast_runs": {"fingerprint": "TEXT"},
+    }.items():
+        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, definition in columns.items():
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+    conn.execute("UPDATE purchase_orders SET budget_week=date(created_at, '-' || "
+                 "((CAST(strftime('%w',created_at) AS INTEGER)+6)%7) || ' days') WHERE budget_week IS NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_po_week_status ON purchase_orders(budget_week,status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sales_date ON sales(sold_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_forecast_fingerprint ON forecast_runs(fingerprint)")
+    conn.execute("INSERT OR IGNORE INTO data_revisions VALUES ('forecast',0)")
+    for table in ('sales', 'inventory_snapshots', 'products', 'model_selection'):
+        for event in ('INSERT', 'UPDATE', 'DELETE'):
+            conn.execute(f"CREATE TRIGGER IF NOT EXISTS revision_{table}_{event} AFTER {event} ON {table} "
+                         "BEGIN UPDATE data_revisions SET version=version+1 WHERE name='forecast'; END")
+    conn.execute("PRAGMA user_version = 4")
     conn.commit()
 
 
 def load_tables(conn: sqlite3.Connection, tables: dict, replace: bool = True) -> None:
     """Nạp các DataFrame vào CSDL (dùng cho ETL CSV / dữ liệu mô phỏng)."""
     init_db(conn)
-    for name, df in tables.items():
-        if replace:
-            conn.execute(f"DELETE FROM {name}")
-        df.to_sql(name, conn, if_exists="append", index=False, chunksize=20000)
-    conn.commit()
+    if set(tables) - set(DATA_TABLES):
+        raise ValueError("Bảng nhập không hợp lệ")
+    with conn:
+        conn.execute("PRAGMA defer_foreign_keys = ON")
+        for name, df in tables.items():
+            if replace:
+                conn.execute(f"DELETE FROM {name}")
+            columns = list(df.columns)
+            allowed = {r[1] for r in conn.execute(f"PRAGMA table_info({name})")}
+            if not columns or set(columns) - allowed:
+                raise ValueError(f"Cột không hợp lệ: {name}")
+            values = df.astype(object).where(df.notna(), None).values.tolist()
+            conn.executemany(f"INSERT INTO {name} ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})", values)

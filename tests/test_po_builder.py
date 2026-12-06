@@ -47,6 +47,18 @@ def test_max_qty_guardrail():
     assert lines[0].suggested_qty <= 400 and "capped_max_qty" in lines[0].flags
 
 
+def test_blocked_items_are_reported_not_ordered():
+    blocked = []
+    plan = _plan([dict(sku_id="S2", q_raw=5, d_bar=0.5),  # hạn 10 ngày × 0.8 × 0.5 = 4 < 1 thùng 12
+                  dict(sku_id="S3", q_raw=5, d_bar=0.1, order_up_to=6.0),  # hạn mức 2 × 6 = 12 < 1 thùng 50
+                  dict(sku_id="S1", q_raw=0)])
+    assert build_lines(plan, PRODUCTS, SP, blocked=blocked) == []
+    assert {b["sku_id"]: b["reasons"] for b in blocked} == {"S2": ["shelf_life_cap"], "S3": ["capped_max_qty"]}
+    assert blocked[0]["days_to_sell_one_pack"] == 24.0
+    # có doanh số 90 ngày như hệ thống thật thì hạn mức đủ cho 1 thùng
+    assert [l.sku_id for l in build_lines(plan.iloc[1:2], PRODUCTS, SP, pd.Series({"S3": 40.0}))] == ["S3"]
+
+
 def test_zero_q_skipped():
     assert build_lines(_plan([dict(sku_id="S1", q_raw=0)]), PRODUCTS, SP) == []
 

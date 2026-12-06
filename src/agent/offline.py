@@ -2,7 +2,7 @@
 
 Mô phỏng giao diện ``client.messages.create(...)`` của Anthropic SDK bằng luật đơn giản:
 nhận diện ý định tiếng Việt → gọi tool theo thứ tự → soạn câu trả lời CHỈ từ số liệu của tool.
-Dùng cho: demo không có mạng, kiểm thử kịch bản agent, và làm fallback khi API LLM lỗi.
+Chỉ dùng cho kiểm thử, khi đặt rõ LLM_PROVIDER=offline. Không phải fallback khi thiếu key hoặc API lỗi.
 """
 from __future__ import annotations
 
@@ -155,7 +155,9 @@ class RuleBasedLLM:
                          f"{ds.get('last_data_date')} – vui lòng kiểm tra kết nối.")
         for s in anom.get("sales_spikes", [])[:3]:
             pct = f"{s['change_pct']}%" if s.get("change_pct") is not None else "mạnh"
-            lines.append(f"⚠ {s['name']} bán tăng {pct} so với trung bình 8 tuần trước – đã tính vào lượng đặt.")
+            qty = s.get("open_order_qty") or 0
+            order = f"đang có {_fmt(qty)} đơn vị trong đơn mở" if qty else "chưa có trong đơn mở nào"
+            lines.append(f"⚠ {s['name']} bán tăng {pct} so với trung bình 8 tuần trước – {order}.")
         for s in anom.get("late_suppliers", []):
             lines.append(f"⚠ NCC {s['name']} giao trễ {s['late_deliveries_last_3']}/3 lần gần đây – nên đặt sớm hơn.")
         risk = anom.get("stockout_risk", [])
@@ -194,9 +196,7 @@ class RuleBasedLLM:
         _, _, out, err = st.last("update_po_line")
         if err:
             return ("text", f"Chưa sửa được: {out.get('error')}")
-        return ("text", f"Đã cập nhật {out['name']} trong đơn {out['po_id']}: {_fmt(out['old_qty'])} → "
-                        f"{_fmt(out['new_qty'])} đơn vị ({_fmt(out['new_qty'] / out['pack_size'])} thùng). "
-                        f"Tổng đơn mới: {_fmt_vnd(out['new_total_amount'])}.")
+        return ("text", f"Phiếu {out['proposal_id']} đang chờ bạn xác nhận:\n{out['summary']}")
 
     # --- giải thích
     def _explain(self, st: _State):
@@ -300,4 +300,4 @@ class RuleBasedLLM:
         _, _, out, err = st.last("send_po_to_supplier")
         if err:
             return ("text", f"Không gửi đơn {po_id}: {out.get('error')}")
-        return ("text", f"Đã gửi đơn {po_id} cho nhà cung cấp qua {out['channel']} ({out['contact']}).")
+        return ("text", f"Phiếu {out['proposal_id']} đang chờ bạn xác nhận:\n{out['summary']}")

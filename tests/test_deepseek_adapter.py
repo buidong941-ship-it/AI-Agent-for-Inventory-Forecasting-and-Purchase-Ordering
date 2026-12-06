@@ -55,7 +55,8 @@ def test_agent_loop_with_deepseek(service):
     assert "mặt hàng sắp hết" in res.text
     assert res.input_tokens == 400 and res.output_tokens == 35 and res.steps == 2
     assert sess.payloads[0]["tools"][0]["type"] == "function"
-    assert sess.payloads[0]["model"] == "deepseek-chat"
+    assert sess.payloads[0]["model"] == "deepseek-flash"
+    assert all(p["thinking"] == {"type": "disabled"} for p in sess.payloads)
 
 
 def test_deepseek_http_error_falls_back(service):
@@ -71,7 +72,10 @@ def test_provider_selection(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "auto")
-    assert provider_name() == "offline" and isinstance(make_client(), RuleBasedLLM)
+    assert provider_name() == "none"
+    for provider in ("none", "claude"):  # thiếu key/gõ sai: báo lỗi, không âm thầm dùng regex
+        with pytest.raises(LLMError):
+            make_client(provider)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-x")
     assert provider_name() == "deepseek" and isinstance(make_client(), DeepSeekClient)
     monkeypatch.setenv("LLM_PROVIDER", "offline")

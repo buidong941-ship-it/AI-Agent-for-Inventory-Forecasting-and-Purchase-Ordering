@@ -27,6 +27,11 @@ def default_origins(index: pd.DatetimeIndex, h: int, n_origins: int = 6, step: i
     return sorted({o for o in origins if o >= 60})
 
 
+def holdout_origins(n_total: int, n_dev: int, h: int, step: int = 4) -> list[int]:
+    """Các mốc có toàn bộ tuần được dự báo nằm sau `n_dev` tuần dùng để chọn mô hình."""
+    return sorted(range(n_total - 1 - h, n_dev - 2, -step))
+
+
 def rolling_backtest(Y: pd.DataFrame, model_names, h: int = 8, origins=None, ctx=None,
                      verbose: bool = False) -> pd.DataFrame:
     """Trả về bảng dài: origin, origin_date, model, sku_id, h, week, y, yhat."""

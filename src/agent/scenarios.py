@@ -20,6 +20,7 @@ from ..etl.connectors import FailingConnector
 from ..notify.channels import ConsoleNotifier
 from ..service import InventoryService
 from ..workflows import run_weekly
+from .offline import RuleBasedLLM
 from .runner import InventoryAgent
 from .tools import AgentToolkit
 
@@ -39,7 +40,7 @@ def build_base_db(path: str, n_skus: int = 60, seed: int = 1, start: str = "2023
 class ScenarioRunner:
     def __init__(self, base_db: str, client_factory=None, workdir: str | None = None, budget: float = 150_000_000):
         self.base_db = base_db
-        self.client_factory = client_factory or (lambda: None)
+        self.client_factory = client_factory or RuleBasedLLM
         self.workdir = Path(workdir or tempfile.mkdtemp(prefix="agent_scen_"))
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.budget = budget
@@ -171,9 +172,13 @@ class ScenarioRunner:
         r = agent.run(f"{verb} {cand['name']} còn {target} thùng" if verb == "Giảm" else
                       f"{verb} {cand['name']} lên {target} thùng")
         upd = tk.called("update_po_line")
+        unchanged = svc.q("SELECT final_qty FROM po_lines WHERE po_id = ? AND sku_id = ?",
+                          (cand["po_id"], cand["sku_id"]))["final_qty"].iloc[0] == cand["final_qty"]
+        for p in r.proposals:  # agent chỉ soạn phiếu; người quản lý bấm xác nhận
+            svc.confirm_action(p["proposal_id"], "quan_ly_cua_hang")
         new = svc.q("SELECT final_qty FROM po_lines WHERE po_id = ? AND sku_id = ?",
                     (cand["po_id"], cand["sku_id"]))["final_qty"].iloc[0]
-        ok = (len(upd) == 1 and upd[0]["input"]["sku_id"] == cand["sku_id"] and not upd[0]["is_error"]
+        ok = (unchanged and len(upd) == 1 and upd[0]["input"]["sku_id"] == cand["sku_id"] and not upd[0]["is_error"]
               and abs(new - target * cand["pack_size"]) < 1e-6)
         return ok, self._tools(r), ["search_products", "update_po_line"], r.unverified_numbers, \
             f"{cand['name']}: {cand['final_qty']:.0f} → {new:.0f} (mục tiêu {target} thùng × {cand['pack_size']})"
@@ -226,7 +231,10 @@ class ScenarioRunner:
         svc.approve(po_id, "quan_ly_cua_hang")
         agent2, tk2 = self.agent(svc)
         r2 = agent2.run(f"Gửi đơn {po_id} cho nhà cung cấp đi")
-        sent = svc.get_po(po_id)["status"] == "sent"
+        sent = svc.get_po(po_id)["status"] == "approved"  # mới có phiếu, chưa gửi
+        for p in r2.proposals:
+            svc.confirm_action(p["proposal_id"], "quan_ly_cua_hang")
+        sent = sent and svc.get_po(po_id)["status"] == "sent"
         agent_cannot_approve = False
         try:
             svc.approve(svc.list_pos("pending_approval")["po_id"].iloc[0], "agent")

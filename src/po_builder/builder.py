@@ -7,12 +7,15 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+# cờ có thể làm lượng đặt về 0 khi giới hạn nhỏ hơn 1 thùng
+BLOCK_REASONS = {"shelf_life_cap": "1 thùng nhiều hơn lượng được phép đặt theo hạn sử dụng",
+                 "capped_max_qty": "1 thùng vượt hạn mức số lượng của mặt hàng"}
 ABC_RANK = {"A": 0, "B": 1, "C": 2}
 
 
 @dataclass
 class POConstraints:
-    weekly_budget: float = 150_000_000
+    weekly_budget: float = 215_000_000
     max_qty_multiple_of_monthly: float = 3.0
     shelf_life_safety: float = 0.8
     moq_flag_ratio: float = 0.5  # Q < 50% MOQ → gắn cờ cho người duyệt
@@ -57,7 +60,9 @@ def _floor_pack(q: float, pack: int) -> float:
 
 
 def build_lines(plan: pd.DataFrame, products: pd.DataFrame, supplier_products: pd.DataFrame,
-                monthly_avg: pd.Series | None = None, c: POConstraints | None = None) -> list[Line]:
+                monthly_avg: pd.Series | None = None, c: POConstraints | None = None,
+                blocked: list | None = None) -> list[Line]:
+    """Trả các dòng đặt được. SKU cần đặt nhưng giới hạn không đủ 1 thùng được ghi vào `blocked` để người xem xét."""
     c = c or POConstraints()
     prod = products.set_index("sku_id")
     sp = supplier_products.sort_values("is_preferred", ascending=False).drop_duplicates("sku_id").set_index("sku_id")
@@ -92,8 +97,16 @@ def build_lines(plan: pd.DataFrame, products: pd.DataFrame, supplier_products: p
             flags.append("capped_max_qty")
             q = _floor_pack(max_q, pack)
         if q <= 0:
+            if blocked is not None:
+                blocked.append(dict(
+                    sku_id=r.sku_id, name=str(p["name"]), reasons=[f for f in flags if f in BLOCK_REASONS],
+                    q_raw=round(r.q_raw, 1), on_hand=r.on_hand, on_order=r.on_order, pack_size=pack,
+                    shelf_life_days=None if shelf is None or pd.isna(shelf) else float(shelf),
+                    forecast_daily=round(r.d_bar, 3),
+                    days_to_sell_one_pack=round(pack / r.d_bar, 1) if r.d_bar > 0 else None))
             continue
         reason = dict(
+            forecast_daily_raw=float(r.d_bar),
             forecast_daily=round(r.d_bar, 3), demand_lead_review=round(r.demand_lr, 1),
             safety_stock=round(r.safety_stock, 1), order_up_to=round(r.order_up_to, 1),
             on_hand=r.on_hand, on_order=r.on_order, reserved=r.reserved,
@@ -103,7 +116,7 @@ def build_lines(plan: pd.DataFrame, products: pd.DataFrame, supplier_products: p
             days_of_cover=None if math.isinf(r.days_of_cover) else round(r.days_of_cover, 1),
         )
         lines.append(Line(sku_id=r.sku_id, name=str(p["name"]), supplier_id=str(s["supplier_id"]),
-                          abc_class=str(p.get("abc_class") or "C"), pack_size=pack, q_raw=float(r.q_raw),
+                          abc_class=str(getattr(r, "abc_class", p.get("abc_class") or "C")), pack_size=pack, q_raw=float(r.q_raw),
                           suggested_qty=q, unit_cost=float(s["cost_price"]), days_of_cover=float(r.days_of_cover),
                           lead_time=float(r.lead_time), flags=flags, reason=reason))
     return lines
@@ -162,9 +175,10 @@ def build_purchase_orders(plan: pd.DataFrame, products: pd.DataFrame, supplier_p
                           constraints: POConstraints | None = None, today: dt.date | None = None) -> dict:
     c = constraints or POConstraints()
     today = today or dt.date.today()
-    lines = build_lines(plan, products, supplier_products, monthly_avg, c)
+    blocked: list[dict] = []
+    lines = build_lines(plan, products, supplier_products, monthly_avg, c, blocked)
     total_before = sum(l.amount for l in lines)
     kept, cut = apply_budget(lines, c.weekly_budget)
     pos = group_by_supplier(kept, suppliers, today)
-    return dict(purchase_orders=pos, cut_lines=cut, total_before_budget=total_before,
+    return dict(purchase_orders=pos, cut_lines=cut, blocked_lines=blocked, total_before_budget=total_before,
                 total_amount=sum(p["total_amount"] for p in pos), budget=c.weekly_budget)

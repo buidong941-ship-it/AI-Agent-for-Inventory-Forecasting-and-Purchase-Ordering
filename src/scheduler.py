@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
+from datetime import datetime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -17,6 +19,7 @@ from .config import get_settings
 from .notify.channels import TelegramBot, make_notifier
 from .service import InventoryService
 from .workflows import run_daily_alert, run_weekly
+from .operations import backup
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("scheduler")
@@ -28,14 +31,34 @@ def main():
     sched = BackgroundScheduler(timezone="Asia/Ho_Chi_Minh")
 
     def weekly_job():
-        out = run_weekly(InventoryService(settings=settings), notifier=notifier)
-        log.info("weekly run %s: %s", out["run_id"], out["pending"])
+        service = InventoryService(settings=settings)
+        try:
+            out = run_weekly(service, notifier=notifier)
+            log.info("weekly run %s: %s", out["run_id"], out["pending"])
+        finally:
+            service.close()
 
     def daily_job():
-        log.info("daily alert: %s", run_daily_alert(InventoryService(settings=settings), notifier).get("alerts"))
+        service = InventoryService(settings=settings)
+        try:
+            log.info("daily alert: %s", run_daily_alert(service, notifier).get("alerts"))
+            problems = service.q("SELECT po_id,status FROM dispatches WHERE status IN ('unknown','sending','failed')")
+            if len(problems):
+                notifier.send_alert(f"Có {len(problems)} đơn cần kiểm tra gửi/đối soát; mở Vận hành trên dashboard")
+        finally:
+            service.close()
 
-    sched.add_job(weekly_job, "cron", day_of_week="mon", hour=6, minute=0, id="weekly")
-    sched.add_job(daily_job, "cron", hour=7, minute=0, id="daily")
+    def backup_job():
+        service = InventoryService(settings=settings)
+        try:
+            name = datetime.now().strftime('%Y%m%d-%H%M%S') + '.db'
+            backup(service.conn, str(Path(settings.db_path).parent / 'backups' / name))
+        finally:
+            service.close()
+
+    sched.add_job(weekly_job, "cron", day_of_week="mon", hour=6, minute=0, id="weekly", coalesce=True, misfire_grace_time=3600)
+    sched.add_job(daily_job, "cron", hour=7, minute=0, id="daily", coalesce=True, misfire_grace_time=3600)
+    sched.add_job(backup_job, "cron", hour=3, minute=0, id="backup", coalesce=True, misfire_grace_time=3600)
     sched.start()
     log.info("Scheduler started")
     if isinstance(notifier, TelegramBot):

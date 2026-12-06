@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 # Unit test luôn dùng LLM offline để kết quả xác định (đánh giá với DeepSeek/Claude chạy trong experiments)
 os.environ["LLM_PROVIDER"] = "offline"
+os.environ["APP_MODE"] = "demo"
+os.environ['DEMO_NO_AUTH'] = '1'
 
 
 @pytest.fixture(scope="session")

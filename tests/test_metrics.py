@@ -29,6 +29,12 @@ def test_success_and_turns():
     assert M.repeated_question_rate(eps) == pytest.approx(1 / 4)
 
 
+def test_stable_task_must_pass_every_run():
+    eps = [{**ep([turn(success=ok)]), "task_id": tid}
+           for tid, ok in [("a#1", True), ("a#2", True), ("b#1", True), ("b#2", False)]]
+    assert M.task_success_rate(eps) == pytest.approx(3 / 4) and M.stable_task_rate(eps) == pytest.approx(1 / 2)
+
+
 def test_hallucination_metrics():
     eps = [
         ep([turn(response="Đặt 240 chai", unverified=[], n_numbers=1)]),

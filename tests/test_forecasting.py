@@ -130,6 +130,21 @@ def test_backtest_and_selection(small_data):
     assert (fc["yhat_lower"] <= fc["yhat"]).all() and (fc["yhat"] <= fc["yhat_upper"]).all()
 
 
+def test_holdout_is_never_seen_when_selecting(service):
+    from src.service import InventoryService
+
+    Y, h = service.weekly_history(), 8
+    cutoff = pd.Timestamp(service.as_of) - pd.Timedelta(weeks=26)
+    dev = InventoryService(service.db_path, service.settings, as_of=str(cutoff.date()))
+    Y_dev = dev.weekly_history()
+    pd.testing.assert_frame_equal(Y_dev, Y.iloc[:len(Y_dev)], check_freq=False)  # tiền xử lý không nhìn trước
+    assert len(Y) - len(Y_dev) == 26
+    assert all(o + h < len(Y_dev) for o in B.default_origins(Y_dev.index, h, n_origins=8))
+    test = B.holdout_origins(len(Y), len(Y_dev), h)
+    assert len(test) == 5 and min(test) + 1 >= len(Y_dev) and max(test) + h == len(Y) - 1
+    assert B.holdout_origins(34, 26, h) == [25] and B.holdout_origins(33, 26, h) == []
+
+
 def test_statsforecast_models(small_data):
     pytest.importorskip("statsforecast")
     Y = _weekly(small_data).iloc[:, :8]

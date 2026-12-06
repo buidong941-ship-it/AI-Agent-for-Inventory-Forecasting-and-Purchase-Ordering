@@ -11,9 +11,13 @@ import threading
 import time
 import urllib.request
 import zipfile
+import hashlib
+import json
+import platform
 
-MODE = "__MODE__"  # full | tests | quick | ui
+MODE = "__MODE__"  # full | tests | quick | llm | ui | inv-dev | inv-final
 UI_HOURS = float("__UI_HOURS__")  # chỉ dùng cho mode ui
+SEEDS = "__SEEDS__"  # chỉ dùng cho mode inv-final; rỗng = tất cả
 PAYLOAD = "__PAYLOAD__"
 
 WORK = "/kaggle/working/inventory-agent"
@@ -40,7 +44,7 @@ def load_secrets(names):
         try:
             from kaggle_secrets import UserSecretsClient
 
-            os.environ[secret] = UserSecretsClient().get_secret(secret)
+            os.environ[secret] = UserSecretsClient().get_secret(secret).strip()
             print(f"{secret}: found in Kaggle Secrets")
         except Exception:
             print(f"{secret}: not set")
@@ -51,14 +55,45 @@ os.makedirs(RESULTS, exist_ok=True)
 zipfile.ZipFile(io.BytesIO(base64.b64decode(PAYLOAD))).extractall(WORK)
 print("Extracted project to", WORK, os.listdir(WORK))
 
-load_secrets(["DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY"])
+load_secrets(["DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "TYPESAFE_API_KEY"])
+if MODE == "llm":  # dừng ngay nếu thiếu key, tránh tạo kết quả không dùng LLM thật
+    os.environ['APP_MODE'] = 'demo'  # đánh giá trên dữ liệu synthetic, không phải ngày/tồn kho thật
+    missing = [k for k in ("DEEPSEEK_API_KEY", "TYPESAFE_API_KEY") if not os.getenv(k)]
+    if missing:
+        raise SystemExit(f"THIẾU SECRETS: {', '.join(missing)}. Mở Edit → Add-ons → Secrets, thêm và tick chọn, "
+                         "rồi Save Version → Save & Run All.")
+    os.environ["LLM_PROVIDER"] = "deepseek"
 if MODE == "ui":  # Telegram chỉ nạp ở mode ui để test/thực nghiệm không gửi tin thật
-    load_secrets(["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USERS"])
+    load_secrets(["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USERS", "AUTH_USERS"])
+if MODE in ('full', 'quick', 'tests', 'inv-dev', 'inv-final'):
+    os.environ['APP_MODE'] = 'demo'
+    os.environ['LLM_PROVIDER'] = 'offline'
 
-sh(f"{sys.executable} -m pip install -q statsforecast anthropic fastapi httpx 'apscheduler<4' python-dotenv "
+sh(f"{sys.executable} -m pip install -q statsforecast anthropic fastapi httpx 'apscheduler<4' python-dotenv 'hypothesis>=6.100,<7' "
    f"streamlit 2>&1 | tail -n 3")
 sh(f"{sys.executable} -c \"import lightgbm, statsforecast, pandas, numpy; "
    f"print('lightgbm', lightgbm.__version__, 'statsforecast', statsforecast.__version__, 'pandas', pandas.__version__)\"")
+
+# Ghi môi trường thực sự đã chạy và toàn bộ phụ thuộc bắc cầu của requirements.
+from importlib.metadata import distribution
+from packaging.requirements import Requirement
+pending = [Requirement(line.strip()) for line in open(f"{WORK}/requirements.txt") if line.strip() and not line.startswith('#')]
+locked = {}
+while pending:
+    requirement = pending.pop()
+    if requirement.marker and not requirement.marker.evaluate():
+        continue
+    package = distribution(requirement.name)
+    name = package.metadata['Name']
+    if name in locked:
+        continue
+    locked[name] = package.version
+    pending.extend(Requirement(item) for item in package.requires or [])
+with open(f'{RESULTS}/requirements-tested.txt', 'w') as output:
+    output.write('\n'.join(f'{name}=={version}' for name, version in sorted(locked.items())) + '\n')
+with open(f'{RESULTS}/environment.json', 'w') as output:
+    json.dump({'python': platform.python_version(), 'platform': platform.platform(),
+               'payload_sha256': hashlib.sha256(base64.b64decode(PAYLOAD)).hexdigest()}, output, indent=2)
 
 
 # ============================================================================ UI: Streamlit + Telegram bot + tunnel
@@ -124,6 +159,7 @@ def _telegram(text):
 
 
 def run_ui():
+    os.environ["APP_MODE"] = "demo"
     os.environ["DB_PATH"] = f"{WORK}/data/inventory.db"
     os.environ["OUTBOX_DIR"] = f"{WORK}/data/outbox"
     res = f"{WORK}/docs/report/results"
@@ -133,7 +169,7 @@ def run_ui():
 
     procs = {"streamlit": _bg([sys.executable, "-m", "streamlit", "run", "dashboard/app.py",
                                "--server.port", "8501", "--server.address", "0.0.0.0", "--server.headless", "true",
-                               "--server.enableCORS", "false", "--server.enableXsrfProtection", "false",
+                               "--server.maxUploadSize", "10",
                                "--browser.gatherUsageStats", "false"], "streamlit.log")}
     if os.getenv("TELEGRAM_BOT_TOKEN"):  # scheduler + bot long polling (không cần tunnel)
         procs["scheduler"] = _bg([sys.executable, "-m", "src.scheduler"], "scheduler.log")
@@ -172,13 +208,25 @@ def run_ui():
 status = {}
 if MODE == "ui":
     run_ui()
-if MODE in ("full", "tests", "quick"):
+if MODE in ("full", "tests", "quick", "inv-dev", "inv-final"):
     status["pytest"] = sh(f"{sys.executable} -m pytest -q -rA --durations=15 --junitxml={RESULTS}/pytest.xml",
                           log_file=f"{RESULTS}/pytest_output.txt")
-if MODE in ("full", "quick"):
+if MODE == "llm":
+    if sh(f"{sys.executable} -m src.cli check-ai", log_file=f"{RESULTS}/check_ai.txt"):
+        raise SystemExit("check-ai lỗi: key không hợp lệ hoặc API không phản hồi – xem log phía trên")
+    status["experiments"] = sh(f"{sys.executable} -m src.experiments.run_all --out {RESULTS} --quick --skip-sim --repeats 3",
+                               log_file=f"{RESULTS}/experiments_log.txt")
+if MODE in ("inv-dev", "inv-final") and status["pytest"] == 0:  # test lỗi thì không chạy thực nghiệm dài
+    status["study"] = sh(f"{sys.executable} -m src.experiments.inventory_study --stage {MODE[4:]} --out {RESULTS}"
+                         + (f" --seeds {SEEDS}" if SEEDS else ""),
+                         log_file=f"{RESULTS}/study_log.txt")
+if MODE in ("full", "quick") and status.get('pytest') == 0:
     extra = "--quick --sim-weeks 8 --skip-scenarios" if MODE == "quick" else ""
     status["experiments"] = sh(f"{sys.executable} -m src.experiments.run_all --out {RESULTS} {extra}",
                                log_file=f"{RESULTS}/experiments_log.txt")
+if MODE == 'benchmark' or (MODE in ('full', 'quick') and status.get('pytest') == 0):
+    status['performance'] = sh(f'{sys.executable} -m src.experiments.production_check --out {RESULTS}/performance',
+                              log_file=f'{RESULTS}/performance_log.txt')
 
 with open(f"{RESULTS}/STATUS.txt", "w") as f:
     f.write(f"mode={MODE}\n")

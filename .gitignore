@@ -30,6 +30,9 @@ htmlcov/
 /data/outbox/
 /kaggle/kernel/
 /kaggle/output/
+/kaggle/production-output*/
+/kaggle/production-validation*/
+/kaggle/production-release/
 
 # Keep only result assets consumed by the demo dashboard.
 # Raw synthetic data, reports, test logs, JUnit, and status files stay local.
