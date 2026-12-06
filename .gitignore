@@ -48,3 +48,4 @@ htmlcov/
 !/docs/report/results/eval_episodes_*.csv
 !/docs/report/results/agent_scenarios_*.csv
 !/docs/report/results/*.png
+!/docs/report/results/REPORT.md

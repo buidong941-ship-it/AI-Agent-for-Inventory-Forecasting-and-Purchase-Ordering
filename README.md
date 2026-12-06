@@ -260,3 +260,8 @@ python -m src.cli restore /backup/inventory-YYYYMMDD.db /restore/inventory.db
 ```
 
 Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md).
+
+## 7. Kết quả thực nghiệm
+
+Xem [báo cáo thực nghiệm](docs/report/results/REPORT.md) để biết
+dữ liệu mô phỏng, phương pháp đánh giá và các kết quả đã đo.
