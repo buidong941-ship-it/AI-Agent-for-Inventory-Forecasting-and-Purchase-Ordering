@@ -1,173 +1,262 @@
-# AI Agent dự báo tồn kho và đặt hàng tự động
+# AI Agent dự báo nhu cầu và bổ sung hàng
 
-Trợ lý quản lý tồn kho cho cửa hàng bán lẻ: dự báo nhu cầu, cảnh báo hàng sắp hết, đề xuất đơn mua theo nhà cung cấp và hỗ trợ hỏi đáp tiếng Việt. Dashboard dùng **Streamlit**; nghiệp vụ dùng **Python, SQLite, FastAPI, LightGBM** và các mô hình thống kê; agent hỗ trợ DeepSeek/Claude hoặc chế độ offline theo luật.
+Trợ lý tồn kho cho cửa hàng bán lẻ: dự báo nhu cầu, tính lượng mua, lập đơn theo nhà cung cấp, xin người quản lý duyệt và ghi nhận hàng về. Số liệu được tính bằng code; LLM điều phối và giải thích. Dashboard dùng Streamlit, có thể mở trực tiếp trên laptop hoặc chạy trên Kaggle rồi truy cập bằng trình duyệt.
 
-**Luồng demo:** xem tồn kho → xem dự báo → sửa đề xuất → người quản lý duyệt → mô phỏng gửi đơn → xem lịch sử thao tác. Số lượng và ngân sách được tính/kiểm tra bằng code; agent không có công cụ tự duyệt đơn.
+## 1. Đọc tài liệu nào
 
-## Bắt đầu từ đâu?
-
-| Bạn muốn làm gì? | Đi đến |
+| Nhu cầu | Tài liệu |
 | --- | --- |
-| HR/người chấm đã được cung cấp link dashboard | [Mở UI](#mo-ui) rồi [kiểm thử bằng tay](#kiem-thu-tay) |
-| Tự khởi động demo từ repository | [Khởi động trên Kaggle](#khoi-dong-kaggle) |
-| Xem bằng chứng kiểm thử và giới hạn kết quả | [Kết quả và phạm vi minh chứng](#ket-qua) |
-| Chạy bộ test hoặc đọc thiết kế | [Kiểm thử tự động](#kiem-thu-tu-dong) và [cấu trúc mã nguồn](#cau-truc) |
+| Thành phần, luồng xử lý, dữ liệu và bảo vệ nghiệp vụ | [Kiến trúc hệ thống](docs/ARCHITECTURE.md) |
+| Chức năng và cách thao tác từng màn hình | [Hướng dẫn UI](docs/UI_GUIDE.md) |
+| Tự mở UI trên laptop | [Mục 2](#2-mở-ui-trên-laptop) |
+| Tự mở UI trên Kaggle | [Mục 3](#3-mở-ui-trên-kaggle) |
+| Cách kiểm thử và phạm vi kết quả | [Mục 5](#5-kiểm-thử-và-kết-quả) |
+| Thiết kế đề tài ban đầu | [plan.md](plan.md) |
 
-<a id="mo-ui"></a>
-## 1. Mở UI để xem demo
+Nếu đã được cung cấp link dashboard, chỉ cần mở link và đăng nhập bằng tài khoản của người vận hành. Không có URL demo thường trực trong repo. Link Cloudflare của Kaggle chỉ tồn tại trong phiên đang chạy.
 
-Nếu người trình bày đã khởi động notebook, mở link `https://….trycloudflare.com` họ cung cấp. Chờ trang tải và kiểm tra thanh bên có tên cửa hàng, dòng **Dữ liệu đến…**, danh sách **Màn hình** và ô **Người thao tác**. Để tên `quan_ly` khi thử demo.
+## 2. Mở UI trên laptop
 
-Link được tạo theo từng phiên, chưa có URL demo thường trực trong repository. Nếu chưa được cung cấp link hoặc link hết hạn, người trình bày cần thực hiện mục 2. Người chỉ xem UI không cần cài Python hoặc cung cấp API key.
+Hướng dẫn này dành cho **Windows PowerShell**, chạy demo trên máy cá nhân. UI truy cập tại `http://localhost:8501`, không cần tên miền hay FastAPI. Tests và thực nghiệm đánh giá của repo vẫn chạy trên Kaggle.
 
-**Phạm vi demo:** dữ liệu mô phỏng, không phải tồn kho cửa hàng thật. Dashboard hiện chưa có đăng nhập; ô **Người thao tác** là tên ghi lịch sử, không phải tài khoản đã xác thực. Chỉ chia sẻ tunnel trong buổi đánh giá. Nút **Gửi NCC** trên dashboard ghi file đơn và cập nhật trạng thái mô phỏng, không chứng minh nhà cung cấp thật đã nhận đơn.
+### Bước 1 Chuẩn bị Python và thư mục
 
-<a id="khoi-dong-kaggle"></a>
-## 2. Tự khởi động UI trên Kaggle
+Cài Python 3.13 và mở PowerShell tại thư mục repository. Python 3.13 cùng dòng phiên bản với Dockerfile của dự án.
 
-Cần tài khoản Kaggle có thể bật Internet cho notebook, mã nguồn repository và trình duyệt. Không cần API key để thử luồng cơ bản: khi không có key, agent dùng chế độ offline theo luật. Máy cá nhân dùng để lưu/đóng gói source; chạy ứng dụng, tests và experiments trên Kaggle.
+```powershell
+Set-Location 'D:\User\Documents\Job_project\AI Agent for Inventory Demand Forecasting and Automated Replenishment'
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
-### Bước A — Đưa source lên Dataset riêng tư
+Thay đường dẫn nếu repository ở vị trí khác. Các lệnh dùng trực tiếp Python trong `.venv`, không cần kích hoạt môi trường hoặc đổi execution policy của PowerShell. `requirements.lock` là bộ phiên bản đã ghi nhận trên Linux/Kaggle; môi trường Windows cài trực tiếp có thể khác bộ này. Dùng Docker khi cần bám bộ phiên bản triển khai đã khóa.
 
-1. Nén các thư mục `src/`, `dashboard/`, `tests/`, `docs/` và hai file `requirements.txt`, `pytest.ini` thành `inventory-agent-src.zip`. Giữ nguyên cấu trúc thư mục; không kèm `.env`, API key hoặc dữ liệu cửa hàng thật. Nếu đóng gói từ bản làm việc local, trong `docs/` chỉ lấy các CSV, `backtest_long.csv.gz` và PNG phục vụ dashboard tại `docs/report/results/`; bỏ qua log, database và tài liệu nội bộ đã được `.gitignore` loại khỏi Git.
-2. Trên Kaggle, tạo **New Dataset**, tải zip lên, để **Private** và tạo Dataset. `docs/report/results/` cung cấp số liệu có sẵn cho màn hình đánh giá và so sánh backtest.
-3. Tải file [`kaggle/ui_notebook.ipynb`](kaggle/ui_notebook.ipynb) từ repository về máy để import ở bước tiếp theo.
+### Bước 2 Tạo cấu hình và tài khoản
 
-### Bước B — Chuẩn bị notebook
+Tạo `.env` từ mẫu nếu chưa có, không ghi đè cấu hình đang dùng:
 
-1. Tạo **New Notebook**, chọn **File → Import Notebook** và import `ui_notebook.ipynb`.
-2. Trong **Add Input**, gắn Dataset vừa tạo. Bật **Internet** trong Settings; hoàn tất xác minh tài khoản nếu Kaggle yêu cầu.
-3. Lần demo đầu không cần cấu hình Secrets. Nếu muốn dùng LLM thật, thêm và cấp quyền truy cập `DEEPSEEK_API_KEY` hoặc `ANTHROPIC_API_KEY` qua **Secrets**. Telegram là phần mở rộng tùy chọn, không cần cho checklist dashboard.
+```powershell
+if (-not (Test-Path -LiteralPath '.env')) {
+    Copy-Item -LiteralPath '.env.example' -Destination '.env'
+}
+.\.venv\Scripts\python.exe -m src.cli password-hash
+```
 
-### Bước C — Chạy đúng các cell
+Nhập mật khẩu từ 12 ký tự khi được hỏi. Lệnh chỉ in hash để đặt vào cấu hình. Mở `.env`, chỉnh các dòng sau; thay `HASH_VUA_TAO` bằng toàn bộ hash vừa nhận:
 
-Các số dưới đây là **thứ tự 9 cell code của notebook gốc**, không tính cell Markdown. **Chạy lần lượt cell 1–6; không bấm Run All vì cell 9 sẽ dừng UI.**
+```dotenv
+APP_MODE=demo
+DEMO_NO_AUTH=0
+DB_PATH=data/laptop-demo.db
+OUTBOX_DIR=data/laptop-demo-outbox
+RESULTS_DIR=docs/report/results
+AUTH_USERS='{"quan_ly":{"role":"manager","password_hash":"HASH_VUA_TAO"}}'
+LLM_PROVIDER=auto
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+TELEGRAM_ALLOWED_USERS=
+```
 
-| Cell | Thao tác | Dấu hiệu thành công |
-| --- | --- | --- |
-| 1 | Chép source từ Dataset vào thư mục làm việc | In đường dẫn `/kaggle/working/inventory-agent` và danh sách file |
-| 2 | Cài thư viện | Cell kết thúc, không có lỗi cài đặt |
-| 3 | Nạp cấu hình và Secrets tùy chọn | In `RESULTS_DIR`; thông báo key **chưa có** vẫn hợp lệ cho demo offline |
-| 4 | Tạo dữ liệu demo và chạy quy trình tuần | Có thông báo tạo CSDL và tóm tắt đề xuất đơn hàng |
-| 5 | Khởi động dashboard | Hiện **Streamlit đã chạy ✔**; Telegram tắt nếu không có token |
-| 6 | Mở tunnel | Hiện link **Dashboard: https://….trycloudflare.com** |
+`laptop-demo.db` tách biệt với DB triển khai. Nếu đã có `.env` dùng dữ liệu thật, lưu bản riêng trước khi sửa và kiểm tra lại `DB_PATH`. Để trống Telegram khi chỉ thử UI để tránh gửi thông báo/đơn thật. `DOMAIN` chưa cần cho cách chạy localhost này.
 
-Bấm link ở cell 6. Nếu trang chưa lên ngay, đợi khoảng 10–20 giây rồi tải lại. Lần khởi động đầu có thể lâu hơn do cài thư viện và tính dự báo; đợi từng cell kết thúc trước khi chạy cell tiếp theo.
+Chat cần `DEEPSEEK_API_KEY` hoặc `ANTHROPIC_API_KEY`; `TYPESAFE_API_KEY` bật Jev bổ sung. Không có key LLM vẫn có thể tính đơn bằng luồng dự phòng và thao tác UI. Không dùng `LLM_PROVIDER=offline` để suy ra chất lượng AI thật; đó là bộ giả lập cho test.
 
-- **Cell 7:** tùy chọn gửi link qua Telegram; bỏ qua khi chỉ xem dashboard.
-- **Cell 8:** xem tiến trình và cuối log Streamlit, có thể chạy để kiểm tra lỗi.
-- **Cell 9:** chỉ chạy khi kết thúc buổi demo; cell này tắt Streamlit, scheduler và tunnel.
+Biến môi trường của PowerShell có ưu tiên hơn `.env`. Nếu cấu hình không có hiệu lực, kiểm tra phiên shell có đang giữ giá trị cũ của đúng các biến liên quan hay không. Không đưa `.env` hoặc giá trị khóa lên Git.
 
-Giữ phiên notebook hoạt động trong lúc thử. Khi phiên kết thúc hoặc dịch vụ dừng, link mất hiệu lực. Link hiện tại cũng nằm ở `/kaggle/working/UI_URL.txt`.
+### Bước 3 Tạo dữ liệu và đơn demo
 
-<a id="kiem-thu-tay"></a>
-## 3. Kiểm thử bằng tay trên dashboard
+```powershell
+.\.venv\Scripts\python.exe -m src.cli init-demo --n-skus 150
+.\.venv\Scripts\python.exe -m src.cli weekly
+```
 
-Thực hiện sau cell 6, với dữ liệu demo mới. Ghi lại mã đơn **PO** và mã hàng **SKU** để đối chiếu giữa các màn hình; không cần khớp một con số cố định trong README.
+Chờ từng lệnh kết thúc. Khi thiếu key LLM, thông báo dự phòng không tự động có nghĩa việc tính đơn thất bại; kiểm tra phần tóm tắt và danh sách đơn tạo ra. Demo dùng ngày của bộ dữ liệu, không phải tồn kho/ngày giao thật hôm nay.
 
-Sau thao tác **Lưu/Duyệt/Gửi/Từ chối**, chuyển sang màn hình khác rồi quay lại để lấy trạng thái mới. Đơn **Đã gửi NCC/Đã hủy** bị ẩn bởi bộ lọc mặc định; chọn thêm trạng thái tương ứng để xem lại.
+`init-demo` bỏ qua nếu file DB đã tồn tại. Muốn demo lại từ đầu, đổi `DB_PATH` và `OUTBOX_DIR` sang bộ đường dẫn mới rồi chạy lại; không dùng `--force` trên DB cần giữ.
 
-| # | Màn hình và thao tác | Kết quả mong đợi |
-| --- | --- | --- |
-| 1 | **Tổng quan tồn kho**: xem bảng, chọn một **Nhóm hàng** và một **Trạng thái** đang có | Bảng lọc đúng nhóm/trạng thái; thấy tồn, đang về, số ngày đủ bán và lead time. Xóa bộ lọc để xem lại toàn bộ. |
-| 2 | **Dự báo**: chọn một **Mặt hàng** | Có lịch sử thực tế, dự báo, khoảng dự báo và tên mô hình. Nếu có file backtest, có thêm lựa chọn so sánh dự báo quá khứ. |
-| 3 | **Đơn đặt hàng**: chọn một đơn **Chờ duyệt**, ghi mã PO và một SKU trong đơn | Thấy nhà cung cấp, tổng tiền và lý do đề xuất từng dòng. Nút **📤 Gửi NCC** chưa bấm được khi đơn chưa duyệt. |
-| 4 | Trên đơn đó, mở **✏️ Sửa số lượng**, chọn **Dòng**, nhập số thùng nhỏ hơn số hiện tại rồi **Lưu** (ví dụ 3 → 2) | Có thông báo số lượng cũ → mới; tải lại màn hình thấy số lượng chốt và tổng tiền cập nhật. **Lịch sử duyệt** có `line_updated`. Nếu chỉ có 1 thùng, có thể thử 0 trên một dòng. |
-| 5 | Nhập số âm vào **Số thùng** | Trường nhập có giới hạn tối thiểu 0, không cho lưu số âm. Đây là kiểm tra UI; kiểm tra guardrail ở service nằm trong bộ test tự động. |
-| 6 | Bấm **✅ Duyệt** đơn đã sửa, rồi mở lại đơn | Trạng thái **Đã duyệt**, có `approved_by = quan_ly`; không còn phần sửa số lượng; nút **📤 Gửi NCC** được bật. |
-| 7 | Bấm **📤 Gửi NCC** một lần; chọn thêm trạng thái **Đã gửi NCC** trong bộ lọc | Đơn chuyển sang **Đã gửi NCC**, lịch sử có `sent`; màn hình tồn kho cập nhật lượng đang về cho SKU liên quan. Đây là mô phỏng gửi bằng file. |
-| 8 | Chọn **một đơn Chờ duyệt khác**, bấm **❌ Từ chối**; thêm **Đã hủy** vào bộ lọc | Đơn thành **Đã hủy**, có sự kiện `rejected`; không thể gửi đơn đó. |
-| 9 | **Chat thử**: nhập `Mặt hàng nào sắp hết?` | Có câu trả lời tiếng Việt và dòng **Tool:**. Đối chiếu SKU được nêu với tồn kho/lead time; không yêu cầu câu trả lời giống từng chữ. |
-| 10 | **Nhật ký agent**: xem lần chạy và **Hành động người dùng & sự kiện đơn hàng** | Tìm được mã PO, người thao tác và các sự kiện vừa thực hiện. |
-| 11 | **Đánh giá hệ thống**: mở các tab **Dự báo**, **Mô phỏng tồn kho**, **Metric agent**, **Kịch bản agent** | Hiện bảng/biểu đồ từ các file kết quả đã đóng gói. Đây là kết quả lưu sẵn, không phải một thí nghiệm vừa được chạy khi mở tab. |
+### Bước 4 Chạy dashboard
 
-Nếu không có đơn chờ duyệt, tại **Đơn đặt hàng** bấm **▶ Chạy quy trình đặt hàng tuần ngay** một lần và chờ hoàn tất. Không bấm liên tục vì mỗi lần có thể tạo thêm đơn demo.
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501 --server.maxUploadSize 10 --browser.gatherUsageStats false
+```
 
-**Ghi nhận kết quả:** lưu ảnh màn hình tổng quan, chi tiết PO sau sửa, lịch sử duyệt/gửi và một câu chat. Với lỗi, ghi bước thực hiện, mã PO/SKU, thông báo thực tế và cuối log ở cell 8. Checklist này là hướng dẫn manual test; chưa có xác nhận toàn bộ checklist đã được chạy trực tiếp qua trình duyệt.
+Giữ terminal này đang chạy và mở **http://localhost:8501**. Đăng nhập bằng `quan_ly` và mật khẩu đã tạo, không dùng chuỗi hash làm mật khẩu. Xem [hướng dẫn UI](docs/UI_GUIDE.md) để thực hiện vòng sửa–duyệt–gửi–nhận hàng.
 
-### Thử lại từ dữ liệu ban đầu
+Để dừng, nhấn **Ctrl+C** trong terminal. Đóng tab trình duyệt không tự dừng server. DB vẫn nằm tại `data/laptop-demo.db`, lần mở sau có thể chạy thẳng lệnh Streamlit nếu dữ liệu/cấu hình không đổi.
 
-Chạy cell **9** để dừng các dịch vụ, sau đó chạy lại lần lượt **1–6**. Cell 1 xóa bản làm việc và chép source mới; cell 4 tạo lại CSDL demo. Các thao tác sửa/duyệt/gửi trước đó trong phiên demo sẽ mất.
+### Tùy chọn mở API hoặc dùng dữ liệu thật
 
-Khi sửa source: tải zip mới lên Dataset bằng **New Version**, cập nhật Input của notebook rồi thực hiện lại luồng trên.
+Nếu cần API docs, mở terminal thứ hai tại cùng repository và chạy:
 
-## 4. Xử lý lỗi khởi động thường gặp
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
 
-| Hiện tượng | Cách kiểm tra/xử lý |
+Mở `http://localhost:8000/docs`; các endpoint nghiệp vụ yêu cầu xác thực và quyền phù hợp. Không cần bước này để sử dụng dashboard.
+
+Để dùng CSV thật, dùng DB riêng, đặt `APP_MODE=production`, giữ đăng nhập và chạy `python -m src.cli init-db` bằng Python của `.venv` thay cho `init-demo`. Sau đó nhập danh mục/bán hàng/tồn tại **Dữ liệu** theo [schema CSV](docs/UI_GUIDE.md#7-nhập-csv). Dữ liệu cũ quá ngưỡng sẽ chặn lập/duyệt/gửi mới. Không công khai server localhost lên mạng để thay cho cấu hình máy chủ HTTPS.
+
+## 3. Mở UI trên Kaggle
+
+Laptop ở luồng này chỉ dùng trình duyệt; ứng dụng chạy trên máy Kaggle. Cần tài khoản Kaggle bật được Internet, source hiện tại và [ui_notebook.ipynb](kaggle/ui_notebook.ipynb).
+
+### Bước 1 Tạo Dataset mã nguồn riêng tư
+
+Chuẩn bị các thư mục/file sau, giữ đúng cấu trúc:
+
+```text
+src/
+dashboard/
+docs/                         # hướng dẫn và kết quả mẫu cho UI
+requirements.txt
+requirements.lock
+README.md
+```
+
+Có thể kèm `tests/`, `requirements-dev.txt`, `pytest.ini` nếu cần đóng gói để phát triển. Trong `docs/report/results/`, chỉ cần CSV, `backtest_long.csv.gz` và PNG dùng cho màn hình đánh giá; không kèm DB, log hoặc `synthetic_csv`.
+
+Tạo **New Dataset**, đưa source lên và chọn **Private**. Nếu tải bằng ZIP, kiểm tra danh sách file của Dataset sau xử lý: phải nhìn thấy `src/cli.py` dưới một thư mục nguồn. Cell 1 của notebook tìm **source đã giải nén**, không đọc trực tiếp một ZIP chưa bung.
+
+Không đưa `.env`, thư mục credentials, API key hoặc dữ liệu cửa hàng thật vào Dataset demo. Luôn dùng notebook hiện tại trong repo khi source được cập nhật.
+
+### Bước 2 Tạo notebook và cấu hình Secrets
+
+1. Tạo **New Notebook**, dùng **File → Import Notebook** để nhập `kaggle/ui_notebook.ipynb`.
+2. Bấm **Add Input** và gắn Dataset source; bật **Internet** trong Settings.
+3. Trong **Secrets** của notebook, thêm/cấp quyền các mục cần dùng:
+
+| Secret | Khi nào cần |
 | --- | --- |
-| `Chưa thấy mã nguồn` ở cell 1 | Gắn đúng Dataset qua Add Input; Dataset phải chứa đường dẫn `src/cli.py`. |
-| Cell 2 tải thư viện lỗi | Kiểm tra Internet của notebook; xử lý lỗi cài đặt trước khi chạy tiếp. |
-| Cell 4 không tạo đơn hoặc có traceback | Xem output của cả hai lệnh `init-demo` và `weekly`; không chỉ dựa vào trạng thái cell đã kết thúc. |
-| Link vừa tạo đã không mở được | Kiểm tra đã chạy nhầm cell 9 chưa. Nếu đã dừng dịch vụ, chạy lại cell 5–6 để mở UI. |
-| Trang báo lỗi tunnel hoặc mất kết nối | Chạy cell 8; nếu Streamlit còn chạy, chạy lại cell 6 và dùng link mới. Nếu Streamlit đã dừng, xem `streamlit.log`, xử lý lỗi rồi chạy lại cell 5–6. |
-| Không có bảng đánh giá/so sánh backtest | Kiểm tra Dataset có `docs/report/results/` và `RESULTS_DIR` ở cell 3 trỏ đúng thư mục. Không cần chạy lại toàn bộ experiments chỉ để mở demo. |
+| `AUTH_USERS` | Đăng nhập dashboard; là JSON tài khoản/hash |
+| `DEEPSEEK_API_KEY` hoặc `ANTHROPIC_API_KEY` | Chat bằng LLM thật |
+| `TYPESAFE_API_KEY` | Cảnh báo bổ sung bằng Jev |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Bật bot/scheduler và gửi thông báo Telegram |
+| `TELEGRAM_ALLOWED_USERS` | ID số người được phép thao tác; cần khi chat quản lý là nhóm |
 
-Log notebook nằm tại `/kaggle/working/logs/`: `streamlit.log`, `scheduler.log`, `cloudflared.log`.
+Nếu đã có hash từ lệnh `password-hash` ở mục laptop, đặt giá trị Secret `AUTH_USERS` như sau, **không bọc thêm nháy đơn bên ngoài JSON**:
 
-<a id="kiem-thu-tu-dong"></a>
-## 5. Kiểm thử tự động trên Kaggle
+```json
+{"quan_ly":{"role":"manager","password_hash":"HASH_VUA_TAO"}}
+```
 
-Dành cho người phát triển/người chấm kỹ thuật. Từ thư mục repository trên máy đóng gói, cấu hình Kaggle CLI bằng thông tin đăng nhập của **chính bạn**, rồi chạy (thay `YOUR_KAGGLE_USERNAME`):
+Nếu chỉ dùng trình duyệt và chưa có hash, chạy cell 1 để chép source, thêm **một cell tạm** và chạy:
+
+```python
+import json, sys
+from getpass import getpass
+sys.path.insert(0, WORK)
+from src.auth import password_hash
+
+password = getpass("Mật khẩu dashboard, tối thiểu 12 ký tự: ")
+if len(password) < 12:
+    raise ValueError("Mật khẩu cần ít nhất 12 ký tự")
+print(json.dumps({"quan_ly": {"role": "manager", "password_hash": password_hash(password)}}))
+del password
+```
+
+Sao chép JSON in ra vào Secret `AUTH_USERS`, sau đó **xóa cell tạm và output** trước khi lưu/chia sẻ notebook. Mật khẩu nhập qua ô ẩn, không viết trực tiếp vào cell. Quay lại các cell gốc 2–6; bảng thứ tự bên dưới chỉ tính 9 cell code gốc.
+
+Không lưu mật khẩu/khóa thật vào cell notebook. Phải bật quyền truy cập Secrets cho notebook đang dùng; chỉ tạo tên Secret trong tài khoản chưa đủ. Sau khi đổi Secrets, chạy lại cell cấu hình và khởi động lại dịch vụ. Bản push bằng API có thể chưa nhận quyền Secrets của phiên trước; kiểm tra output nạp Secret.
+
+### Bước 3 Chạy cell theo thứ tự
+
+Các số dưới đây đếm **cell code**, không tính cell Markdown. Chạy **1–6 lần lượt**, không bấm **Run All** vì cell 9 dừng UI.
+
+| Cell | Công việc | Kết quả cần thấy |
+| --- | --- | --- |
+| 1 | Tìm source trong Input, chép vào bản làm việc | Có đường dẫn nguồn, `/kaggle/working/inventory-agent` và danh sách file |
+| 2 | Cài thư viện | Kết thúc cài đặt, không có lỗi |
+| 3 | Nạp Secrets, đặt demo và đường dẫn dữ liệu | `AUTH_USERS: có`; `RESULTS_DIR` trỏ đúng nơi có kết quả |
+| 4 | Tạo DB demo và chạy quy trình tuần | Có tóm tắt đơn; đọc output cả hai lệnh |
+| 5 | Bật Streamlit, thêm scheduler nếu có Telegram token | `Streamlit đã chạy` và trạng thái bot |
+| 6 | Mở tunnel Cloudflare | Link `https://....trycloudflare.com` |
+| 7 | Tùy chọn gửi link qua Telegram | Chỉ chạy nếu chủ động muốn gửi link |
+| 8 | Xem tiến trình và log | Dùng khi cần xử lý lỗi |
+| 9 | Dừng các tiến trình | Chỉ chạy lúc kết thúc buổi demo |
+
+Mở link cell 6 rồi đăng nhập bằng tài khoản đã cấu hình. Link cũng được ghi tại `/kaggle/working/UI_URL.txt`. Giữ phiên notebook hoạt động; khi kernel/tunnel dừng, link hết hiệu lực. Tạo lại tunnel có thể sinh link khác, không dùng URL cũ.
+
+### Bước 4 Dừng và khởi động lại
+
+- Kết thúc: chạy cell 9.
+- Chỉ cần tunnel mới, Streamlit vẫn sống: chạy lại cell 6 và dùng link mới.
+- Streamlit dừng: xem cell 8/log, xử lý nguyên nhân rồi chạy lại cell 5–6.
+- Muốn làm lại toàn bộ hoặc dùng source mới: dừng cell 9, cập nhật Dataset/Input rồi chạy 1–6. **Cell 1 xóa bản làm việc trước khi chép lại source; dữ liệu/thao tác demo trong phiên cũ sẽ mất.**
+
+Log nằm trong `/kaggle/working/logs/`: `streamlit.log`, `scheduler.log`, `cloudflared.log`. Không chạy đồng thời hai scheduler dùng cùng token Telegram trên laptop và Kaggle.
+
+## 4. Xử lý lỗi mở UI
+
+| Hiện tượng | Cách xử lý |
+| --- | --- |
+| `py -3.13` không tìm thấy Python | Cài Python 3.13 hoặc dùng đường dẫn đúng đến Python đã cài |
+| Thiếu thư viện hoặc lỗi import trên laptop | Dùng đúng `.venv\Scripts\python.exe` và kiểm tra output cài requirements; native Windows chưa tương đương môi trường Linux đã khóa |
+| Cổng 8501 đang được dùng | Dừng phiên cũ hoặc đổi `--server.port`, sau đó mở đúng URL/cổng mới |
+| Tạo demo báo chỉ cho phép `APP_MODE=demo` | Kiểm tra `.env` và biến môi trường đang ghi đè; chạy lại tiến trình sau khi sửa |
+| Login không vào được | Kiểm tra JSON `AUTH_USERS`, vai trò, hash; đăng nhập bằng mật khẩu gốc, không phải hash |
+| Kaggle cell 1 không tìm thấy source | Add Input đúng Dataset và kiểm tra có file đã giải nén `src/cli.py` |
+| Kaggle cell 3 báo thiếu `AUTH_USERS` | Thêm Secret và bật quyền cho chính notebook này; chạy lại cấu hình/dịch vụ |
+| Link tunnel lỗi hoặc hết hạn | Kiểm tra cell 8; chưa dừng thì mở lại tunnel, đã dừng thì khởi động lại dịch vụ |
+| Chat báo chưa cấu hình | Thiếu key LLM hoặc provider cấu hình sai; các thao tác UI bằng code vẫn có thể sử dụng |
+| Không có bảng đánh giá | Thiếu file trong `RESULTS_DIR`; không cần chạy full chỉ để mở trang tồn kho/đơn hàng |
+| Đơn cũ/không tạo thêm được | Kiểm tra đơn mở và lịch sử job; không xóa dữ liệu hoặc bấm chạy lặp để vượt guardrail |
+
+## 5. Kiểm thử và kết quả
+
+Đóng gói source trên laptop, thực thi tests/thực nghiệm trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo:
 
 ```powershell
 python kaggle/build_kernel.py --mode tests --user YOUR_KAGGLE_USERNAME
 python -m kaggle kernels push -p kaggle/kernel
 python -m kaggle kernels status YOUR_KAGGLE_USERNAME/inventory-agent-forecasting
-# Chỉ tải kết quả khi kernel đã chạy xong:
 python -m kaggle kernels output YOUR_KAGGLE_USERNAME/inventory-agent-forecasting -p kaggle/output
 ```
 
-- `tests`: chạy pytest; `quick`: tests + thực nghiệm rút gọn; `full`: tests + toàn bộ thực nghiệm.
-- Trong môi trường Kaggle, `python -m pytest -q` chạy bộ test; `python -m pytest tests/test_forecasting.py -q` chạy riêng phần dự báo.
-- Đối chiếu **cùng một lần chạy**: `STATUS.txt` phải ghi `pytest_exit_code=0`, log `pytest_output.txt` và JUnit `pytest.xml` phải không có failures/errors.
-- Unit tests cố định `LLM_PROVIDER=offline`. Kịch bản LLM thật cần cấu hình riêng, không được suy ra từ test offline.
+Chỉ kết luận test đạt khi `STATUS.txt` ghi `pytest_exit_code=0`, JUnit không có failures/errors và log thuộc cùng phiên. Trạng thái kernel `COMPLETE` một mình chưa đủ để kết luận.
 
-<a id="ket-qua"></a>
-## 6. Kết quả và phạm vi minh chứng
+| Chế độ | Mục đích |
+| --- | --- |
+| `tests` | Pytest với LLM offline xác định |
+| `quick` | Tests và thực nghiệm rút gọn |
+| `full` | Tests, backtest, mô phỏng, đánh giá và benchmark |
+| `benchmark` | Đo tính mới so với tái sử dụng dự báo cùng đầu vào |
+| `llm` | DeepSeek/Jev thật, cần Secrets, thiếu key thì dừng |
+| `ui` | Script UI qua tunnel; notebook web vẫn là cách mở tương tác ở mục 3 |
+| `inv-dev` | Phát triển và thử chính sách tồn kho |
+| `inv-final` | Đánh giá bộ seed cuối sau khi chốt tiêu chí; không dùng để tinh chỉnh |
 
-Lần kiểm thử bản sửa ngày 11/11/2026 trên Kaggle: **79 passed, 1 skipped**, mã thoát pytest `0`. Log/JUnit là output sinh khi chạy test, không đưa vào repository; xem mục 5 để tự chạy lại và lấy bằng chứng kiểm thử.
+Mốc kiểm chứng trước lần tổ chức tài liệu này: kernel `inventory-agent-production-tests/13` có **158 passed, 1 skipped**, mã thoát 0. Benchmark `inventory-agent-production-performance/7` trên 150 SKU ghi nhận khoảng **665 lần** cho đọc lại dự báo không đổi đầu vào, với kết quả cache khớp hoàn toàn. Đây không phải tăng tốc toàn hệ thống hoặc độ chính xác dự báo tăng 200 lần.
 
-Các bảng/biểu đồ mẫu trong `docs/report/results/` phục vụ màn hình đánh giá, được tạo từ dữ liệu synthetic. Mức cải thiện WAPE 18,5% trong thực nghiệm cũ chưa phải kết quả đánh giá độc lập ngoài mẫu: cần hoàn thiện cách tách tập chọn mô hình/đánh giá và chạy lại. Kết quả agent offline không chứng minh chất lượng LLM thật. Báo cáo đầy đủ được sinh lại bằng chế độ `full`, không lưu trong Git.
+Lần `full` ở `inventory-agent-production-validation/1` dùng dữ liệu synthetic: giai đoạn giữ riêng 04/05–26/10/2026 có WAPE MA4 **0,3159**, mô hình chọn **0,2584**, cải thiện **18,18%**. Bộ kịch bản cơ bản offline đạt 10/10; bộ mở rộng 70 nhiệm vụ offline đạt 52,86%. Không dùng các kết quả offline này để kết luận chất lượng LLM thật. Kết quả mùa Tết lấy từ giai đoạn chọn mô hình, chưa là đánh giá Tết độc lập.
 
-Các việc còn mở: tách validation/test theo thời gian, xác thực API/dashboard, xử lý gửi đơn đồng thời và đối soát khi gửi lỗi.
+Các file dashboard nằm tại `docs/report/results/`; báo cáo đầy đủ được sinh thành `REPORT.md` trong thư mục output. Log/JUnit/manifest nguồn của các lần kiểm chứng đã tải nằm trong `kaggle/production-output-*`, `kaggle/production-validation-*` và `kaggle/production-release/`; đây là artifact local, không phải mọi file đều được đưa vào Git.
 
-<a id="cau-truc"></a>
-## 7. Cấu trúc mã nguồn và thiết kế
+Chính sách tồn kho chưa đạt đồng đều mọi ngân sách. Lần `inv-final` ngày 30/11/2026 với seed 101–103 đã có kết luận tổng thể **không đạt**. Không chạy lại các seed đã xem để tối ưu rồi công bố như đánh giá mới; cần dữ liệu chưa xem. Xem thêm [giới hạn kiến trúc và kiểm chứng](docs/ARCHITECTURE.md#10-kiểm-chứng-và-giới-hạn).
 
-```text
-src/
-  etl/              Dữ liệu mô phỏng, lịch Việt Nam, connector POS/CSV
-  forecasting/      Tiền xử lý, phân nhóm SKU, mô hình, backtest
-  inventory/        Tồn kho an toàn, điểm đặt hàng, chính sách (R,S)
-  po_builder/       MOQ, quy cách thùng, hạn dùng, ngân sách
-  service.py        Nghiệp vụ dùng chung cho UI, API, agent
-  agent/            Tool, điều phối LLM, offline, guardrail
-  db/               Schema SQLite và truy cập dữ liệu
-  notify/           Console và Telegram
-  api/              FastAPI
-  workflows.py      Quy trình tuần và cảnh báo ngày
-  scheduler.py      Lịch chạy và Telegram bot
-  experiments/      Sinh báo cáo thực nghiệm
-dashboard/app.py    UI Streamlit
-tests/              Unit/integration tests và kịch bản agent
-kaggle/             Notebook UI và bộ đóng gói kernel
-docs/report/results/  CSV và biểu đồ mẫu cho dashboard
-```
+## 6. Triển khai máy chủ
 
-Mô hình gồm seasonal naive, trung bình trượt, SES, Croston-SBA, TSB, AutoETS/AutoARIMA, LightGBM và ensemble. Phân nhóm SKU dùng ABC và kiểu nhu cầu; đặc trưng dự báo có mùa Tết/lễ. Xem [thiết kế chi tiết](plan.md).
+`docker compose up` là luồng máy chủ HTTPS, không phải lệnh mở localhost của mục laptop. Cần Docker Compose, tên miền trỏ về máy chủ, tài khoản `AUTH_USERS`, quyền volume và cấu hình Secrets.
 
-## 8. Tùy chọn: LLM thật, Telegram và Docker
-
-**LLM:** `LLM_PROVIDER=auto` ưu tiên DeepSeek nếu có `DEEPSEEK_API_KEY`, tiếp đến Claude nếu có `ANTHROPIC_API_KEY`, còn lại dùng offline theo luật. Cấu hình tham khảo trong [.env.example](.env.example). Không đưa key vào mã nguồn, zip hoặc ảnh chụp.
-
-**Telegram:** thêm Secrets `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_ALLOWED_USERS` rồi chạy lại notebook từ bước cấu hình. Cell 5 bật scheduler/bot; cell 7 gửi link dashboard. Có lệnh `/donhang`, `/tonkho`, `/chay`, `/help` và nút xem/sửa/duyệt/từ chối. Khác dashboard, luồng Telegram có thể gửi thông báo thực qua token đã cấu hình; dùng bot/chat thử nghiệm.
-
-**Docker trên máy chủ thử nghiệm** (cần Docker Compose, chỉ dùng dữ liệu demo và mạng được kiểm soát):
+1. Sao chép `.env.example` thành `.env` nếu chưa có; đặt `APP_MODE=production`, `DOMAIN` thật và DB riêng.
+2. Tạo hash/tài khoản trước khi chia sẻ UI. Có thể build image và chạy CLI hash trong container:
 
 ```bash
-cp .env.example .env
-# Điền cấu hình cần dùng trong .env.
-docker compose up --build
+docker build -t inventory-agent:release .
+docker run --rm -it inventory-agent:release python -m src.cli password-hash
 ```
 
-Dashboard: `http://localhost:8501`; API docs: `http://localhost:8000/docs`. Dữ liệu lưu trong `data/`. Đây là phương án triển khai thử; luồng đánh giá chính của repository vẫn là Kaggle.
+3. Điền `AUTH_USERS` trong `.env` bằng JSON bọc nháy đơn như mục laptop; cấu hình Telegram nếu gửi thật.
+4. Chạy `docker compose up --build -d`. Init chỉ tạo schema trống, không tự tạo dữ liệu demo.
+5. Mở `https://DOMAIN`, API docs tại `https://DOMAIN/api/docs`; nhập CSV theo [hướng dẫn UI](docs/UI_GUIDE.md#7-nhập-csv).
+
+Không publish trực tiếp cổng API/dashboard khi dùng cấu hình tin proxy headers hiện tại. Phạm vi là một máy chủ với SQLite local, không nhiều máy cùng ghi ổ mạng. Trước đơn thật cần xác thực staging, kênh Telegram và pilot dữ liệu cửa hàng.
+
+Scheduler backup mỗi ngày 03:00 vào `data/backups`. Cần sao chép ra nơi độc lập với máy chủ và chốt chính sách lưu giữ. Backup/restore thủ công trên máy chủ:
+
+```bash
+python -m src.cli backup /backup/inventory-YYYYMMDD.db
+python -m src.cli restore /backup/inventory-YYYYMMDD.db /restore/inventory.db
+```
+
+Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md).
