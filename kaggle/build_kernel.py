@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INCLUDE = ["src", "tests", "dashboard", "requirements.txt", "requirements-dev.txt", "requirements.lock", "pytest.ini",
            "Dockerfile", "docker-compose.yml", "Caddyfile", ".dockerignore", ".env.example", "README.md", "plan.md",
            "docs/ARCHITECTURE.md", "docs/UI_GUIDE.md",
+           "docs/DATASET.md", "docs/REPRODUCIBILITY.md",
            "kaggle/build_kernel.py", "kaggle/kernel_template.py", "kaggle/ui_notebook.ipynb"]
 # Kết quả thực nghiệm cho màn hình "Dự báo"/"Đánh giá hệ thống" (bỏ *.db và synthetic_csv cho nhẹ)
 RESULTS = "docs/report/results"
