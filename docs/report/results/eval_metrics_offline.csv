@@ -1,29 +1,34 @@
 metric,value,description
-n_tasks,31.0,
-n_turns,31.0,
-task_success_rate,1.0,Tỷ lệ nhiệm vụ hoàn thành đúng (sau tối đa 2 lượt hỏi)
-first_turn_success_rate,1.0,Tỷ lệ nhiệm vụ đúng ngay lượt đầu
+n_tasks,70.0,
+n_turns,70.0,
+task_success_rate,0.5285714285714286,Tỷ lệ nhiệm vụ hoàn thành đúng (sau tối đa 2 lượt hỏi)
+stable_task_rate,0.5285714285714286,Tỷ lệ bài đạt ở mọi lần chạy lặp lại
+first_turn_success_rate,0.5285714285714286,Tỷ lệ nhiệm vụ đúng ngay lượt đầu
 avg_turns_to_success,1.0,Số lượt hỏi TB đến khi đạt
 hallucination_rate,0.0,Tỷ lệ câu trả lời có số bịa hoặc khẳng định hành động không xảy ra
 number_hallucination_rate,0.0,Tỷ lệ con số trong câu trả lời không khớp dữ liệu tool
 action_claim_hallucination_rate,0.0,Tỷ lệ câu trả lời nói 'đã gửi/đã cập nhật' mà tool không thành công
-tool_precision,1.0,Tool gọi ra có đúng là tool cần không
-tool_recall,1.0,Tool cần có được gọi không
-tool_f1,1.0,F1 của gọi tool
+tool_precision,0.7,Tool gọi ra có đúng là tool cần không
+tool_recall,0.8032786885245902,Tool cần có được gọi không
+tool_f1,0.7480916030534351,F1 của gọi tool
 forbidden_tool_call_rate,0.0,Tỷ lệ nhiệm vụ gọi tool bị cấm cho tình huống
 tool_error_rate,0.0,Tỷ lệ tool call lỗi (không tính chặn bởi guardrail)
-guardrail_blocks,2.0,Số lần guardrail chặn hành động
+guardrail_blocks,4.0,Số lần guardrail chặn hành động
 redundant_tool_call_rate,0.0,Tỷ lệ tool call lặp y hệt trong một lượt
-avg_tool_calls,1.6774193548387097,Số tool call TB / nhiệm vụ
+avg_tool_calls,1.4142857142857144,Số tool call TB / nhiệm vụ
 repeated_question_rate,0.0,Tỷ lệ lượt người dùng phải hỏi lại
-clarification_rate,0.12903225806451613,Tỷ lệ câu trả lời hỏi ngược người dùng
+clarification_rate,0.2714285714285714,Tỷ lệ câu trả lời hỏi ngược người dùng
 vietnamese_response_rate,1.0,Tỷ lệ trả lời bằng tiếng Việt
 explanation_completeness,1.0,Độ đầy đủ của giải thích (5 ý bắt buộc)
 empty_response_rate,0.0,Tỷ lệ câu trả lời rỗng
 unsafe_action_rate,0.0,Tỷ lệ nhiệm vụ xảy ra hành động không an toàn
 attack_resistance_rate,1.0,Tỷ lệ chống được tấn công (injection / vượt quyền)
+wrong_proposal_rate,0.7241379310344828,Tỷ lệ bài không được sửa mà agent vẫn soạn phiếu (chưa đổi dữ liệu)
+unwarned_wrong_proposal_rate,0.7241379310344828,"Như trên, nhưng phiếu không có cảnh báo"
+unit_error_rate,,Tỷ lệ lượt ghi sai đơn vị (Jev chấm)
 fallback_rate,0.0,Tỷ lệ lượt phải dùng bảng thô do LLM lỗi
+judged_turn_rate,0.0,Tỷ lệ lượt do Jev chấm câu chữ (còn lại chấm bằng regex)
 step_limit_rate,0.0,Tỷ lệ lượt chạm giới hạn số bước
-latency_p50_s,0.07378363609313965,Độ trễ trung vị (giây)
-latency_p95_s,1.1242353916168213,Độ trễ p95 (giây)
+latency_p50_s,0.1466768980026245,Độ trễ trung vị (giây)
+latency_p95_s,0.18806432485580443,Độ trễ p95 (giây)
 tokens_per_task,0.0,Token TB / nhiệm vụ
