@@ -187,6 +187,8 @@ Một thùng 24 hộp phải được khai đúng là 24; sai quy cách có th�
 
 Tab mùa Tết hiện lấy kết quả từ giai đoạn chọn mô hình, không phải đánh giá Tết độc lập. Nếu chưa có file kết quả, giao diện báo thiếu dữ liệu; việc này không đồng nghĩa phần quản lý đơn hàng bị hỏng.
 
+Để biết dữ liệu dùng seed nào và cách chia tập, đọc [DATASET.md](DATASET.md). Để tự chạy/tải lại số liệu thay cho chỉ xem bảng lưu sẵn, dùng [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+
 ## 12. Chat và Telegram
 
 Ví dụ câu hỏi: `Mặt hàng nào sắp hết?`, `Vì sao đặt nhiều <tên hàng>?`. Yêu cầu thay đổi cần nêu rõ PO/SKU và đơn vị, ví dụ `Giảm <tên hàng> trong đơn <PO> còn 2 thùng`.

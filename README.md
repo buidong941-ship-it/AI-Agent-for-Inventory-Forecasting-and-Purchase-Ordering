@@ -2,12 +2,16 @@
 
 Trợ lý tồn kho cho cửa hàng bán lẻ: dự báo nhu cầu, tính lượng mua, lập đơn theo nhà cung cấp, xin người quản lý duyệt và ghi nhận hàng về. Số liệu được tính bằng code; LLM điều phối và giải thích. Dashboard dùng Streamlit, có thể mở trực tiếp trên laptop hoặc chạy trên Kaggle rồi truy cập bằng trình duyệt.
 
+Luồng chính: **nhập dữ liệu → dự báo → tính lượng đặt → kiểm tra đề xuất → quản lý duyệt → gửi NCC → nhận hàng từng đợt**. Phạm vi hiện tại là một cửa hàng/một kho trên một máy chủ. Bản code có kiểm thử và số liệu synthetic; việc đưa vào vận hành thật còn cần staging, LLM/kênh gửi thật và pilot CSV cửa hàng.
+
 ## 1. Đọc tài liệu nào
 
 | Nhu cầu | Tài liệu |
 | --- | --- |
 | Thành phần, luồng xử lý, dữ liệu và bảo vệ nghiệp vụ | [Kiến trúc hệ thống](docs/ARCHITECTURE.md) |
 | Chức năng và cách thao tác từng màn hình | [Hướng dẫn UI](docs/UI_GUIDE.md) |
+| Nguồn dữ liệu, seed, ground truth và cách chia tập | [Dữ liệu thực nghiệm](docs/DATASET.md) |
+| Lệnh tái lập từng phép đo và lấy bằng chứng | [Tái lập kết quả](docs/REPRODUCIBILITY.md) |
 | Tự mở UI trên laptop | [Mục 2](#2-mở-ui-trên-laptop) |
 | Tự mở UI trên Kaggle | [Mục 3](#3-mở-ui-trên-kaggle) |
 | Cách kiểm thử và phạm vi kết quả | [Mục 5](#5-kiểm-thử-và-kết-quả) |
@@ -15,22 +19,73 @@ Trợ lý tồn kho cho cửa hàng bán lẻ: dự báo nhu cầu, tính lượ
 
 Nếu đã được cung cấp link dashboard, chỉ cần mở link và đăng nhập bằng tài khoản của người vận hành. Không có URL demo thường trực trong repo. Link Cloudflare của Kaggle chỉ tồn tại trong phiên đang chạy.
 
+### 1.1 Lấy mã nguồn
+
+```powershell
+git clone --branch main https://github.com/buidong941-ship-it/AI-Agent-for-Inventory-Forecasting-and-Purchase-Ordering.git inventory-agent
+Set-Location inventory-agent
+git rev-parse HEAD
+```
+
+Các lệnh tiếp theo chạy ở root repository, nơi có `src/`, `dashboard/` và `requirements.txt`. Nếu repo yêu cầu quyền truy cập, dùng tài khoản được cấp quyền đọc; không đặt token trong URL clone hoặc cell notebook.
+
+`main` có thể thay đổi. Ghi Git SHA của bản đang chạy và đối chiếu payload SHA trong artifact khi tái lập số báo cáo. Các mốc đo gắn với snapshot cụ thể, không phải mọi commit trên `main`; xem [cách lấy đúng source và artifact](docs/REPRODUCIBILITY.md#7-tải-đúng-artifact-lịch-sử).
+
+### 1.2 Model và nơi thực thi
+
+Các giá trị model dưới đây là mặc định trong source/[.env.example](.env.example). Model thực sự đã phản hồi cần được ghi nhận từ lần chạy, không suy ra chỉ từ tên cấu hình.
+
+| Thành phần | Model hoặc phương pháp | Cấu hình | Thực thi |
+| --- | --- | --- | --- |
+| Dự báo | MA4, seasonal naive, SES, Croston-SBA, TSB, AutoETS, AutoARIMA, LightGBM, ensemble | Chọn theo nhóm nhu cầu, xem `summary.json → model_selection` | Python/CPU tại máy chạy ứng dụng hoặc Kaggle |
+| Hiểu yêu cầu và gọi tool | DeepSeek, mặc định `deepseek-flash` | `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL` | API |
+| Provider LLM tùy chọn | Claude, mặc định `claude-opus-5-5` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `AGENT_EFFORT` | API |
+| Cảnh báo bổ sung | TypeSafe Jev, mặc định `jev-1.14.0` | `TYPESAFE_API_KEY`, `JEV_MODEL` | API; không tự cấp quyền ghi |
+| Kiểm thử offline | `RuleBasedLLM`, giả lập theo luật | `LLM_PROVIDER=offline` | Local trong tiến trình test, không phải LLM thật |
+| Lượng đặt và kiểm tra đơn | Safety stock, `(R,S)`, quy cách, MOQ, hạn dùng, ngân sách | Cấu hình nghiệp vụ và danh mục NCC | Code, không giao phép tính cho LLM |
+
+`LLM_PROVIDER=auto` chọn provider theo key có sẵn: DeepSeek trước, rồi Claude khi không có key DeepSeek. Đây không phải cơ chế tự chuyển từ API DeepSeek bị lỗi sang Claude trong cùng lượt. Thiếu/lỗi LLM có luồng dự phòng bằng code; không tự chuyển sang bộ giả lập offline.
+
+Không cần tải trọng số LLM từ Hugging Face. LightGBM/thống kê được fit từ dữ liệu; key LLM chỉ cần cho chat/đánh giá LLM thật. Internet cần cho cài dependencies, API và tunnel Kaggle.
+
+### 1.3 Môi trường đã ghi nhận
+
+| Nội dung | Bằng chứng hoặc điều kiện |
+| --- | --- |
+| Python đã đo | 3.13.18, trong `environment.json` của tests/13 và benchmark/7 |
+| Nền tảng đã đo | Linux x86-64, kernel `6.18.55+`, glibc 2.39 |
+| Thư viện chính đã đo | NumPy 2.1.3, pandas 2.3.3, LightGBM 4.6.0, statsforecast 2.1.1; chi tiết ở `requirements-tested.txt` và [requirements.lock](requirements.lock) |
+| GPU | Builder đặt `enable_gpu=false`; luồng dự báo hiện tại không yêu cầu GPU tự host |
+| CPU và RAM của lần đo cũ | Artifact không ghi; chưa công bố cấu hình tối thiểu đã đo |
+| Docker | Python/image và thư viện được khóa; giới hạn 2 GB mỗi container ứng dụng là cấu hình Compose, không phải kết luận RAM tối thiểu |
+| Laptop Windows | Có hướng dẫn chạy native; chưa phải môi trường đã dùng cho số báo cáo |
+
+### 1.4 Chọn đúng chế độ sử dụng
+
+| Mục đích | Chế độ và điều kiện |
+| --- | --- |
+| UI demo không chat | `APP_MODE=demo`, tài khoản `AUTH_USERS`, không cần key LLM; để trống Telegram khi thử cô lập |
+| UI có LLM thật | Thêm key DeepSeek hoặc Claude, Jev tùy chọn; giữ xác nhận của người dùng |
+| Tests/full trên Kaggle | Template đặt demo/offline; unit tests không chứng minh chất lượng LLM thật |
+| Benchmark cache | Dữ liệu seed 37 và DB mới, không gọi LLM; không dùng để đánh giá độ chính xác |
+| Đánh giá `llm` | DeepSeek và Jev thật, cần cả hai Secrets; có gọi API provider |
+| Dữ liệu vận hành thật | `APP_MODE=production`, đăng nhập, CSV mới và cấu hình NCC; không bật `DEMO_NO_AUTH=1` |
+
 ## 2. Mở UI trên laptop
 
 Hướng dẫn này dành cho **Windows PowerShell**, chạy demo trên máy cá nhân. UI truy cập tại `http://localhost:8501`, không cần tên miền hay FastAPI. Tests và thực nghiệm đánh giá của repo vẫn chạy trên Kaggle.
 
 ### Bước 1 Chuẩn bị Python và thư mục
 
-Cài Python 3.13 và mở PowerShell tại thư mục repository. Python 3.13 cùng dòng phiên bản với Dockerfile của dự án.
+Cài Python 3.13 và mở PowerShell tại root repository đã lấy ở mục 1.1. Python 3.13 cùng dòng phiên bản với Dockerfile của dự án.
 
 ```powershell
-Set-Location 'D:\User\Documents\Job_project\AI Agent for Inventory Demand Forecasting and Automated Replenishment'
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Thay đường dẫn nếu repository ở vị trí khác. Các lệnh dùng trực tiếp Python trong `.venv`, không cần kích hoạt môi trường hoặc đổi execution policy của PowerShell. `requirements.lock` là bộ phiên bản đã ghi nhận trên Linux/Kaggle; môi trường Windows cài trực tiếp có thể khác bộ này. Dùng Docker khi cần bám bộ phiên bản triển khai đã khóa.
+Các lệnh dùng trực tiếp Python trong `.venv`, không cần kích hoạt môi trường hoặc đổi execution policy của PowerShell. `requirements.lock` là bộ phiên bản đã ghi nhận trên Linux/Kaggle; môi trường Windows cài trực tiếp có thể khác bộ này. Dùng Docker khi cần bám bộ phiên bản triển khai đã khóa.
 
 ### Bước 2 Tạo cấu hình và tài khoản
 
@@ -84,6 +139,16 @@ Chờ từng lệnh kết thúc. Khi thiếu key LLM, thông báo dự phòng kh
 Giữ terminal này đang chạy và mở **http://localhost:8501**. Đăng nhập bằng `quan_ly` và mật khẩu đã tạo, không dùng chuỗi hash làm mật khẩu. Xem [hướng dẫn UI](docs/UI_GUIDE.md) để thực hiện vòng sửa–duyệt–gửi–nhận hàng.
 
 Để dừng, nhấn **Ctrl+C** trong terminal. Đóng tab trình duyệt không tự dừng server. DB vẫn nằm tại `data/laptop-demo.db`, lần mở sau có thể chạy thẳng lệnh Streamlit nếu dữ liệu/cấu hình không đổi.
+
+### Một vòng demo sau khi đăng nhập
+
+1. **Tổng quan tồn kho**: lọc hàng sắp hết, ghi một mã SKU.
+2. **Dự báo**: chọn SKU đó, xem lịch sử đã hiệu chỉnh và dự báo nếu đã có lần chạy.
+3. **Đơn đặt hàng**: chọn PO chờ duyệt, xem lý do; thử giảm một dòng từ ít nhất 2 thùng xuống 1 thùng, kiểm tra tổng tiền/lịch sử.
+4. **Duyệt**, rồi **Gửi NCC** trong môi trường thử nghiệm. Duyệt chưa gửi; xuất TXT chưa xác nhận gửi thật; demo console có thể mô phỏng gửi.
+5. **Nhận hàng**: nhập một phần theo đơn vị lẻ, kiểm tra phần còn thiếu vẫn đang về; lần sau nhận phần còn lại.
+
+Không yêu cầu đúng một số tiền/mã PO cố định. Đối chiếu thay đổi trước/sau trên cùng PO/SKU. Các bước chi tiết, quyền và xử lý lỗi nằm trong [UI_GUIDE.md](docs/UI_GUIDE.md).
 
 ### Tùy chọn mở API hoặc dùng dữ liệu thật
 
@@ -204,7 +269,7 @@ Log nằm trong `/kaggle/working/logs/`: `streamlit.log`, `scheduler.log`, `clou
 
 ## 5. Kiểm thử và kết quả
 
-Đóng gói source trên laptop, thực thi tests/thực nghiệm trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo:
+Đóng gói source trên laptop, thực thi tests/thực nghiệm trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo; [mục chuẩn bị CLI](docs/REPRODUCIBILITY.md#2-chuẩn-bị-kaggle-cli-và-ghi-nhận-source) có bước nạp JSON credentials. Ví dụ chạy test cơ bản:
 
 ```powershell
 python kaggle/build_kernel.py --mode tests --user YOUR_KAGGLE_USERNAME
@@ -226,11 +291,32 @@ Chỉ kết luận test đạt khi `STATUS.txt` ghi `pytest_exit_code=0`, JUnit 
 | `inv-dev` | Phát triển và thử chính sách tồn kho |
 | `inv-final` | Đánh giá bộ seed cuối sau khi chốt tiêu chí; không dùng để tinh chỉnh |
 
-Mốc kiểm chứng trước lần tổ chức tài liệu này: kernel `inventory-agent-production-tests/13` có **158 passed, 1 skipped**, mã thoát 0. Benchmark `inventory-agent-production-performance/7` trên 150 SKU ghi nhận khoảng **665 lần** cho đọc lại dự báo không đổi đầu vào, với kết quả cache khớp hoàn toàn. Đây không phải tăng tốc toàn hệ thống hoặc độ chính xác dự báo tăng 200 lần.
+### Tái lập từng phép đo
 
-Lần `full` ở `inventory-agent-production-validation/1` dùng dữ liệu synthetic: giai đoạn giữ riêng 04/05–26/10/2026 có WAPE MA4 **0,3159**, mô hình chọn **0,2584**, cải thiện **18,18%**. Bộ kịch bản cơ bản offline đạt 10/10; bộ mở rộng 70 nhiệm vụ offline đạt 52,86%. Không dùng các kết quả offline này để kết luận chất lượng LLM thật. Kết quả mùa Tết lấy từ giai đoạn chọn mô hình, chưa là đánh giá Tết độc lập.
+| Muốn kiểm tra | Cấu hình/baseline | Hướng dẫn và file đọc |
+| --- | --- | --- |
+| Unit/property test | LLM offline, fixture có seed | [Lệnh tests](docs/REPRODUCIBILITY.md#3-chạy-unit-và-property-test); `STATUS.txt`, JUnit và log |
+| WAPE và tồn kho | Full, 150 SKU, seed 42, giữ riêng 26 tuần; MA4 và các chính sách đối chứng | [Lệnh full](docs/REPRODUCIBILITY.md#4-tái-lập-wape-và-mô-phỏng-tồn-kho); `summary.json`, `backtest_overall.csv`, `simulation_results.csv` |
+| Tốc độ cache | 150 SKU, seed 37, 3 lần tính mới/10 lần cache; không đổi đầu vào | [Lệnh benchmark](docs/REPRODUCIBILITY.md#5-tái-lập-benchmark-cache); `performance/performance.json` |
+| Chất lượng LLM thật | DeepSeek/Jev, 3 lần lặp; không dùng điểm offline thay thế | [Lệnh llm và Secrets](docs/REPRODUCIBILITY.md#6-đánh-giá-llm-thật); `check_ai.txt`, `eval_metrics_*.csv`, trace |
 
-Các file dashboard nằm tại `docs/report/results/`; báo cáo đầy đủ được sinh thành `REPORT.md` trong thư mục output. Log/JUnit/manifest nguồn của các lần kiểm chứng đã tải nằm trong `kaggle/production-output-*`, `kaggle/production-validation-*` và `kaggle/production-release/`; đây là artifact local, không phải mọi file đều được đưa vào Git.
+### Các kết quả đã ghi nhận
+
+Các mốc sau thuộc snapshot đã lưu, không phải chứng nhận cho mọi phiên bản của `main`. [Bảng artifact lịch sử](docs/REPRODUCIBILITY.md#1-các-snapshot-đã-có-bằng-chứng) ghi kernel/version và checksum tương ứng.
+
+| Phép đo | Kết quả | Phạm vi |
+| --- | --- | --- |
+| Tests, kernel `inventory-agent-production-tests/13` | 158 passed, 1 skipped, mã thoát 0 | Có kiểm tra nghiệp vụ/property; một skip không chứng minh LLM thật đã được kiểm tra |
+| Cache, kernel `inventory-agent-production-performance/7` | 7,6513 giây → 0,011508 giây, khoảng 665 lần, đầu ra khớp hoàn toàn | Tái sử dụng dự báo cùng đầu vào; không đại diện tăng tốc toàn hệ thống hoặc tăng độ chính xác |
+| Full, kernel `inventory-agent-production-validation/1` | WAPE MA4 0,3159 → selected 0,2584, cải thiện 18,18% | Chuỗi synthetic đã hiệu chỉnh, giữ riêng 04/05–26/10/2026; bảng Tết vẫn thuộc phần chọn mô hình |
+| Agent cơ bản offline | 10/10 kịch bản | Bộ giả lập, không phải LLM thật |
+| Agent mở rộng offline | Task success 52,86% trên 70 nhiệm vụ | Lỗi phủ định/ngữ cảnh vẫn cần đọc trong trace |
+| Mô phỏng ngân sách theo công thức | Hết hàng 36,88% → 5,87% so với `naive_last_week` | Một cửa sổ synthetic; không suy ra mọi ngân sách đều đạt |
+| Mô phỏng không giới hạn ngân sách | Cách mới 2,22%, mốc chính 0,91% hết hàng | Chỉ số hết hàng vẫn kém mốc chính ở trường hợp này |
+
+Mốc LLM version 7 trong bộ artifact đã lưu dừng vì thiếu Secrets, không phải kết quả đánh giá LLM thành công. Tình trạng phiên mới hơn phải được kiểm tra riêng. Không dùng kết quả offline để kết luận chất lượng LLM thật.
+
+Các file dashboard nằm tại `docs/report/results/`; [REPORT.md](docs/report/results/REPORT.md) tổng hợp thực nghiệm đã sinh. Cách tải đúng version, ý nghĩa các file và kiểm checksum nằm trong [hướng dẫn lấy bằng chứng](docs/REPRODUCIBILITY.md#7-tải-đúng-artifact-lịch-sử). Các thư mục `kaggle/production-output-*`, `kaggle/production-validation-*` và `kaggle/production-release/` là artifact local, không mặc định có trong bản clone sạch.
 
 Chính sách tồn kho chưa đạt đồng đều mọi ngân sách. Lần `inv-final` ngày 30/11/2026 với seed 101–103 đã có kết luận tổng thể **không đạt**. Không chạy lại các seed đã xem để tối ưu rồi công bố như đánh giá mới; cần dữ liệu chưa xem. Xem thêm [giới hạn kiến trúc và kiểm chứng](docs/ARCHITECTURE.md#10-kiểm-chứng-và-giới-hạn).
 
@@ -261,7 +347,29 @@ python -m src.cli restore /backup/inventory-YYYYMMDD.db /restore/inventory.db
 
 Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md).
 
-## 7. Kết quả thực nghiệm
+## 7. Cấu trúc repository
 
-Xem [báo cáo thực nghiệm](docs/report/results/REPORT.md) để biết
-dữ liệu mô phỏng, phương pháp đánh giá và các kết quả đã đo.
+```text
+src/service.py       nghiệp vụ chung cho mọi kênh
+src/agent/           vòng lặp LLM, công cụ, Jev và guardrail
+src/etl/             CSV, lịch Việt Nam và generator synthetic
+src/forecasting/     mô hình, phân nhóm và backtest
+src/inventory/       chính sách tồn kho
+src/po_builder/      ràng buộc và nhóm PO theo NCC
+src/api/             API xác thực và phân quyền
+src/notify/          Telegram và console demo
+src/db/              schema và migration SQLite
+src/simulation/      mô phỏng tồn kho
+src/evaluation/      bộ nhiệm vụ và metric agent
+src/experiments/     thực nghiệm và benchmark
+dashboard/           giao diện Streamlit
+tests/               unit, UI và property test
+kaggle/              đóng gói và notebook UI
+docs/                kiến trúc, dữ liệu, hướng dẫn và kết quả
+```
+
+## 8. Bàn giao và giới hạn
+
+Người nhận nên có source/version rõ ràng, [cấu hình mẫu](.env.example), [kiến trúc](docs/ARCHITECTURE.md), [hướng dẫn UI](docs/UI_GUIDE.md), [mô tả dữ liệu](docs/DATASET.md) và [quy trình tái lập](docs/REPRODUCIBILITY.md). Nếu cung cấp artifact ngoài Git, ghi kernel/version, checksum và môi trường đi cùng, không gửi credentials.
+
+Trước vận hành thật cần staging Docker/HTTPS, Telegram thử nghiệm, LLM thật, CSV cửa hàng và backup ngoài máy. Chưa hỗ trợ ERP nhiều kho, connector POS trực tiếp hoặc trả hàng đầy đủ. Gói source và backup dùng để khôi phục; không bảo đảm ứng dụng vẫn chạy khi xóa tùy ý các file chương trình.

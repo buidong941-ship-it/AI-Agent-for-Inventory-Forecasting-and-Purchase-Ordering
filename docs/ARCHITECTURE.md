@@ -4,6 +4,8 @@ Hệ thống hỗ trợ một cửa hàng bán lẻ dự báo nhu cầu, lập �
 
 - Mở ứng dụng: [README](../README.md).
 - Chức năng và thao tác giao diện: [Hướng dẫn UI](UI_GUIDE.md).
+- Bộ dữ liệu và baseline: [DATASET.md](DATASET.md).
+- Lệnh tái lập và artifact: [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
 - Thiết kế đề tài và các kịch bản nghiệp vụ ban đầu: [plan.md](../plan.md).
 
 ## 1. Nguyên tắc thiết kế
@@ -182,7 +184,7 @@ Scheduler theo múi giờ Việt Nam: chạy tuần thứ Hai 06:00, cảnh báo
 
 Test và thực nghiệm của repo chạy trên Kaggle. Bộ test gồm nghiệp vụ, quyền hạn, API, Streamlit AppTest và property/stateful test cho các bất biến tiền/tồn, CSV, concurrency, cache và phục hồi. Mở UI trên laptop là luồng sử dụng riêng, không chuyển quy trình test/thực nghiệm sang máy local.
 
-Đọc [báo cáo thực nghiệm](report/results/REPORT.md) và các artifact của cùng lần chạy. Kết quả synthetic, agent offline và benchmark cache có phạm vi khác nhau; số test đạt không thay kiểm chứng LLM thật hoặc pilot cửa hàng. Benchmark tái sử dụng dự báo không chứng minh mọi thao tác nhanh hơn cùng tỷ lệ.
+Đọc [báo cáo thực nghiệm](report/results/REPORT.md) và các artifact của cùng lần chạy; [REPRODUCIBILITY.md](REPRODUCIBILITY.md) ghi lệnh, định danh và ý nghĩa đầu ra. Tham số/ground truth/split nằm trong [DATASET.md](DATASET.md). Kết quả synthetic, agent offline và benchmark cache có phạm vi khác nhau; số test đạt không thay kiểm chứng LLM thật hoặc pilot cửa hàng. Benchmark tái sử dụng dự báo không chứng minh mọi thao tác nhanh hơn cùng tỷ lệ.
 
 Lần `inv-final` đã chốt ngày 30/11/2026 dùng seed 101–103 có kết luận tổng thể **không đạt**; không chạy lại/tinh chỉnh theo các seed này. Tiêu chí chốt yêu cầu giảm hết hàng so với mốc chính, fill rate A tối thiểu 95% và giảm ngày tồn ở cả ngân sách theo công thức và không giới hạn. Cần dữ liệu chưa xem để đánh giá thay đổi chính sách tiếp theo.
 
