@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+.aws
+.agents
+.codex
+data
+kaggle
+tests
+docs
+**/__pycache__
+**/*.db
+**/*.log
+.pytest_cache
+.venv

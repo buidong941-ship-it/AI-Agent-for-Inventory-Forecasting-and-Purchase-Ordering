@@ -1,32 +1,73 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   init:
     build: .
-    command: python -m src.cli init-demo
+    user: "0:0"
+    command: ["sh", "-c", "python -m src.cli init-db && chown -R 10001:10001 /app/data"]
     env_file: .env
     volumes: [./data:/app/data]
 
   api:
+    logging: *default-logging
     build: .
-    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+    # API chỉ nằm trong mạng Compose tin cậy; không publish cổng khi tin proxy headers.
+    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --root-path /api --proxy-headers --forwarded-allow-ips=*
     env_file: .env
     volumes: [./data:/app/data]
-    ports: ["8000:8000"]
+    expose: ["8000"]
+    restart: unless-stopped
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     depends_on:
       init: {condition: service_completed_successfully}
 
   dashboard:
+    logging: *default-logging
     build: .
-    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0 --server.maxUploadSize 10 --browser.gatherUsageStats false
     env_file: .env
-    volumes: [./data:/app/data, ./docs:/app/docs]
-    ports: ["8501:8501"]
+    volumes: [./data:/app/data, ./docs:/app/docs:ro]
+    expose: ["8501"]
+    restart: unless-stopped
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     depends_on:
       init: {condition: service_completed_successfully}
 
   scheduler:
+    logging: *default-logging
     build: .
     command: python -m src.scheduler
     env_file: .env
     volumes: [./data:/app/data]
+    restart: unless-stopped
+    mem_limit: 2g
     depends_on:
       init: {condition: service_completed_successfully}
+
+  proxy:
+    logging: *default-logging
+    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    environment:
+      DOMAIN: ${DOMAIN:?Cần cấu hình DOMAIN trong .env}
+    ports: ["80:80", "443:443"]
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddy_data:/data, caddy_config:/config]
+    restart: unless-stopped
+    depends_on: [api, dashboard]
+
+volumes:
+  caddy_data:
+  caddy_config:
