@@ -182,7 +182,7 @@ Scheduler theo múi giờ Việt Nam: chạy tuần thứ Hai 06:00, cảnh báo
 
 ## 10. Kiểm chứng và giới hạn
 
-Test và thực nghiệm của repo chạy trên Kaggle. Bộ test gồm nghiệp vụ, quyền hạn, API, Streamlit AppTest và property/stateful test cho các bất biến tiền/tồn, CSV, concurrency, cache và phục hồi. Mở UI trên laptop là luồng sử dụng riêng, không chuyển quy trình test/thực nghiệm sang máy local.
+Các mốc test và thực nghiệm trong báo cáo được lưu từ Kaggle. Bộ test gồm nghiệp vụ, quyền hạn, API, Streamlit AppTest và property/stateful test cho các bất biến tiền/tồn, CSV, concurrency, cache và phục hồi. Có thể [chạy pytest offline trên checkout](../CONTRIBUTING.md) để kiểm tra thay đổi; kết quả mới không thay cho artifact lịch sử.
 
 Đọc [báo cáo thực nghiệm](report/results/REPORT.md) và các artifact của cùng lần chạy; [REPRODUCIBILITY.md](REPRODUCIBILITY.md) ghi lệnh, định danh và ý nghĩa đầu ra. Tham số/ground truth/split nằm trong [DATASET.md](DATASET.md). Kết quả synthetic, agent offline và benchmark cache có phạm vi khác nhau; số test đạt không thay kiểm chứng LLM thật hoặc pilot cửa hàng. Benchmark tái sử dụng dự báo không chứng minh mọi thao tác nhanh hơn cùng tỷ lệ.
 

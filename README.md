@@ -286,7 +286,7 @@ Log nằm trong `/kaggle/working/logs/`: `streamlit.log`, `scheduler.log`, `clou
 
 ## 5. Kiểm thử và kết quả
 
-Đóng gói source trên laptop, thực thi tests/thực nghiệm trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo; [mục chuẩn bị CLI](docs/REPRODUCIBILITY.md#2-chuẩn-bị-kaggle-cli-và-ghi-nhận-source) có bước nạp JSON credentials. Ví dụ chạy test cơ bản:
+Để thử thay đổi ngay trên checkout, xem [hướng dẫn đóng góp và chạy pytest offline](CONTRIBUTING.md). Để tái lập các phép đo đã công bố, đóng gói source trên laptop và thực thi trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo; [mục chuẩn bị CLI](docs/REPRODUCIBILITY.md#2-chuẩn-bị-kaggle-cli-và-ghi-nhận-source) có bước nạp JSON credentials. Ví dụ chạy test cơ bản:
 
 ```powershell
 python kaggle/build_kernel.py --mode tests --user YOUR_KAGGLE_USERNAME
