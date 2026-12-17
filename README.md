@@ -21,6 +21,7 @@ Bấm vào từng ảnh để xem kích thước gốc. Ảnh chụp từ dashbo
 | Bài toán, phương pháp, kết quả và giới hạn | [Báo cáo kỹ thuật](docs/BAO_CAO.md) · [Bảng thực nghiệm do pipeline sinh](docs/report/results/REPORT.md) |
 | Thành phần, luồng xử lý, dữ liệu và bảo vệ nghiệp vụ | [Kiến trúc hệ thống](docs/ARCHITECTURE.md) |
 | Chức năng và cách thao tác từng màn hình | [Hướng dẫn UI](docs/UI_GUIDE.md) |
+| Kiểm chứng lượng mua, nguồn dự báo và trạng thái của cùng một PO | [Theo dấu một quyết định](docs/DECISION_TRACE.md) |
 | Nguồn dữ liệu, seed, ground truth và cách chia tập | [Dữ liệu thực nghiệm](docs/DATASET.md) |
 | Lệnh tái lập từng phép đo và lấy bằng chứng | [Tái lập kết quả](docs/REPRODUCIBILITY.md) |
 | Tự mở UI trên laptop | [Mục 2](#2-mở-ui-trên-laptop) |
