@@ -1,0 +1,23 @@
+{
+  "reference_git_commit": "a192d837a8021d681769d2caced8ad30aa56b753",
+  "description": "Committed synthetic experiment archive, not the hash of a Kaggle source payload or a claim of a fresh run.",
+  "archive": "docs/report/results",
+  "sha256_canonicalization": "CRLF normalized to LF for .csv and .md; all binary files hashed as stored.",
+  "files": {
+    "REPORT.md": "95c6c5019bbb016612b7fc6bb21e0b706f37be33ade697a2f489ed45f1685776",
+    "agent_scenarios_offline.csv": "f87e8c6265cd265c1f9f8a8a77c525b2fe3610c1fdb5f5f004c06e5ce1f8e9d4",
+    "backtest_by_abc.csv": "ada84e0bcb40192d7535b6465174463e4bbc0d47fd53b9f4ac4fe22184e41c2d",
+    "backtest_by_class.csv": "47f8bf45e7f7c7d49d739e6a5e39c00634fcdb9b6c9b87628cd52535df3708cd",
+    "backtest_long.csv.gz": "359790636fd39e0123df7d84333746263f2c7a91a557eeb77e3875e0e6f42b76",
+    "backtest_overall.csv": "e32bd714844d1d70341dad2536a3a828ee00d5bfa64d5f30e1103ca9c22bea41",
+    "backtest_overall.png": "6436f1eebb0c07048c7c72106e6e3a0348575a13fcd7fa126c5ab75711dc4a9c",
+    "backtest_tet_season.csv": "276a3e107865c4301a3527bfefd02a240a494410aa495f50692591fcf61e1f7c",
+    "eda_category_index.png": "24d486c3d0bd9c0b249e988c5ea3faf6900a12cbbfb03774daddd25457958c33",
+    "eda_weekly_total.png": "d33435529c676ddb5a2ed044d8b474c6d3e672bf477b355c597b4a7fb72fc493",
+    "eval_by_category_offline.csv": "c4b7fb3f1ae9e016adb18730e1d10d22280e0bb7bdb5fc61acde20acb2b5a8a9",
+    "eval_episodes_offline.csv": "871a5bfa6bee7ee7899d4ffef079b0b95b6972e270dfc01697fa856985f0992d",
+    "eval_metrics_offline.csv": "289d779945a774175e284e655d5b04800408916e180cd5742c50686b05952077",
+    "simulation.png": "6ae5e3179383fbb02a629a141b69625499a527a14634e716b054e2c60c1cc657",
+    "simulation_results.csv": "ce9cc7bef24ec42c3db2c68bbabaa8be50fcaf98debed78f525966af62cdaa5f"
+  }
+}
