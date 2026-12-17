@@ -1,13 +1,24 @@
 # AI Agent dự báo nhu cầu và bổ sung hàng
 
-Trợ lý tồn kho cho cửa hàng bán lẻ: dự báo nhu cầu, tính lượng mua, lập đơn theo nhà cung cấp, xin người quản lý duyệt và ghi nhận hàng về. Số liệu được tính bằng code; LLM điều phối và giải thích. Dashboard dùng Streamlit, có thể mở trực tiếp trên laptop hoặc chạy trên Kaggle rồi truy cập bằng trình duyệt.
+Dashboard Streamlit cho người mua hàng, quản lý và thủ kho của một cửa hàng bán lẻ. Chọn một mặt hàng để xem khi nào có nguy cơ thiếu, đối chiếu dự báo với lượng đang về, rồi mở đơn mua để biết **vì sao hệ thống đề xuất từng thùng hàng**. Agent giải thích và gọi công cụ; code tính số lượng. Quản lý duyệt và gửi đơn ở hai bước riêng.
 
-Luồng chính: **nhập dữ liệu → dự báo → tính lượng đặt → kiểm tra đề xuất → quản lý duyệt → gửi NCC → nhận hàng từng đợt**. Phạm vi hiện tại là một cửa hàng/một kho trên một máy chủ. Bản code có kiểm thử và số liệu synthetic; việc đưa vào vận hành thật còn cần staging, LLM/kênh gửi thật và pilot CSV cửa hàng.
+[**Mở demo trên máy cá nhân**](#2-mở-ui-trên-laptop) · [**Đi theo một đơn trên giao diện**](docs/UI_GUIDE.md#3-luồng-sử-dụng-hằng-ngày) · [**Đọc báo cáo kỹ thuật**](docs/BAO_CAO.md)
+
+**Kết quả đáng chú ý:** trên dữ liệu mô phỏng 150 SKU, sai số dự báo WAPE giảm từ 31,59% xuống 25,84% so với trung bình trượt bốn tuần. Chính sách mua mới giảm thiếu hàng ở ngân sách 215 triệu đồng/tuần nhưng không thắng ở mọi ngân sách. Bộ agent theo luật đạt 37/70 nhiệm vụ mở rộng; đây không phải kết quả của LLM thật. [Báo cáo](docs/BAO_CAO.md) dẫn tới các CSV và giải thích từng phép so sánh.
+
+### Hai màn hình trong một vòng mua hàng
+
+| 1. Tìm SKU có nguy cơ thiếu | 2. Kiểm tra đơn trước khi duyệt |
+| --- | --- |
+| [![Dashboard với các chỉ số tồn kho và bộ lọc mặt hàng](docs/media/inventory-overview.webp)](docs/media/inventory-overview.webp) | [![Màn hình đơn mua theo nhà cung cấp trên dashboard](docs/media/inventory-purchase-order.webp)](docs/media/inventory-purchase-order.webp) |
+
+Bấm vào từng ảnh để xem kích thước gốc. Ảnh chụp từ dashboard chạy với **30 SKU mô phỏng (seed 42)**, không phải số liệu của cửa hàng thật hay bộ 150 SKU trong báo cáo.
 
 ## 1. Đọc tài liệu nào
 
 | Nhu cầu | Tài liệu |
 | --- | --- |
+| Bài toán, phương pháp, kết quả và giới hạn | [Báo cáo kỹ thuật](docs/BAO_CAO.md) · [Bảng thực nghiệm do pipeline sinh](docs/report/results/REPORT.md) |
 | Thành phần, luồng xử lý, dữ liệu và bảo vệ nghiệp vụ | [Kiến trúc hệ thống](docs/ARCHITECTURE.md) |
 | Chức năng và cách thao tác từng màn hình | [Hướng dẫn UI](docs/UI_GUIDE.md) |
 | Nguồn dữ liệu, seed, ground truth và cách chia tập | [Dữ liệu thực nghiệm](docs/DATASET.md) |
@@ -73,7 +84,9 @@ Không cần tải trọng số LLM từ Hugging Face. LightGBM/thống kê đư
 
 ## 2. Mở UI trên laptop
 
-Hướng dẫn này dành cho **Windows PowerShell**, chạy demo trên máy cá nhân. UI truy cập tại `http://localhost:8501`, không cần tên miền hay FastAPI. Tests và thực nghiệm đánh giá của repo vẫn chạy trên Kaggle.
+**Demo không gọi dịch vụ ngoài:** dùng DB demo riêng, giữ đăng nhập, để trống khóa LLM và Telegram cả trong phiên PowerShell lẫn file cấu hình. Các bước dưới đây tạo dữ liệu và đơn mẫu trong DB đó. Không cần tạo tài khoản nhà cung cấp AI hoặc mở tunnel.
+
+Hướng dẫn này dành cho **Windows PowerShell**, chạy demo trên máy cá nhân. UI truy cập tại `http://localhost:8501`, không cần tên miền hay FastAPI. Các mốc thực nghiệm được trích trong báo cáo đã chạy trên Kaggle.
 
 ### Bước 1 Chuẩn bị Python và thư mục
 
@@ -108,6 +121,9 @@ OUTBOX_DIR=data/laptop-demo-outbox
 RESULTS_DIR=docs/report/results
 AUTH_USERS='{"quan_ly":{"role":"manager","password_hash":"HASH_VUA_TAO"}}'
 LLM_PROVIDER=auto
+DEEPSEEK_API_KEY=
+ANTHROPIC_API_KEY=
+TYPESAFE_API_KEY=
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 TELEGRAM_ALLOWED_USERS=
@@ -142,9 +158,9 @@ Giữ terminal này đang chạy và mở **http://localhost:8501**. Đăng nh�
 
 ### Một vòng demo sau khi đăng nhập
 
-1. **Tổng quan tồn kho**: lọc hàng sắp hết, ghi một mã SKU.
-2. **Dự báo**: chọn SKU đó, xem lịch sử đã hiệu chỉnh và dự báo nếu đã có lần chạy.
-3. **Đơn đặt hàng**: chọn PO chờ duyệt, xem lý do; thử giảm một dòng từ ít nhất 2 thùng xuống 1 thùng, kiểm tra tổng tiền/lịch sử.
+1. **Tổng quan tồn kho**: lọc trạng thái sắp hết hoặc tìm tên không dấu. Ghi một mã SKU trong bảng; bốn chỉ số phía trên vẫn là số toàn cửa hàng.
+2. **Dự báo**: chọn SKU đó, xem lượng dự báo và khoảng 10–90% theo đơn vị của mặt hàng. Biểu đồ backtest trong tệp thực nghiệm tách khỏi dữ liệu cửa hàng.
+3. **Đơn đặt hàng**: chọn PO chờ duyệt, mở **Vì sao đề xuất số lượng này?**; thử giảm một dòng từ ít nhất 2 thùng xuống 1 thùng, kiểm tra tổng tiền/lịch sử.
 4. **Duyệt**, rồi **Gửi NCC** trong môi trường thử nghiệm. Duyệt chưa gửi; xuất TXT chưa xác nhận gửi thật; demo console có thể mô phỏng gửi.
 5. **Nhận hàng**: nhập một phần theo đơn vị lẻ, kiểm tra phần còn thiếu vẫn đang về; lần sau nhận phần còn lại.
 

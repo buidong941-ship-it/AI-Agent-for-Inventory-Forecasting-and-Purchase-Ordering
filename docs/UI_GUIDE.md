@@ -8,7 +8,7 @@ Nhập tài khoản/mật khẩu đã cấu hình trong `AUTH_USERS`. Tài kho�
 
 Sau đăng nhập, kiểm tra thanh bên:
 
-- **Tên cửa hàng** và **Dữ liệu đến**: xác nhận đang làm trên đúng nguồn dữ liệu.
+- **Tên cửa hàng** và **Ngày tham chiếu**: so tên và ngày với bộ dữ liệu định dùng. Khi chưa có giao dịch bán, hệ thống có thể lấy ngày hiện tại; đó không phải bằng chứng dữ liệu đã được đồng bộ.
 - **AI** hoặc cảnh báo thiếu LLM: thiếu key thì chat không hoạt động, việc tính đơn vẫn có luồng dự phòng bằng code.
 - **Người thao tác**: danh tính đã đăng nhập, không còn là ô tự nhập tên.
 - **Màn hình**: danh sách phụ thuộc vai trò. Phiên hết hạn sau tối đa một giờ; nút **Đăng xuất** có ở phiên đăng nhập thường.
@@ -34,7 +34,7 @@ Nút bị khóa khi tài khoản thiếu quyền hoặc trạng thái đơn chư
 
 ## 3. Luồng sử dụng hằng ngày
 
-1. Xem **Dữ liệu đến**; quản lý nhập CSV mới nếu cần.
+1. Kiểm tra cửa hàng và **Ngày tham chiếu**. Nếu dữ liệu cũ, quản lý kiểm tra nguồn và nhập CSV mới.
 2. Mở **Tổng quan tồn kho**, xem hàng sắp hết và lượng đang về.
 3. Mở **Đơn đặt hàng**, xử lý các đơn đang mở trước khi tạo đợt mới.
 4. Kiểm tra đề xuất, sửa số lượng nếu cần; quản lý duyệt rồi gửi.
@@ -44,7 +44,11 @@ Nút bị khóa khi tài khoản thiếu quyền hoặc trạng thái đơn chư
 
 ## 4. Tổng quan tồn kho
 
-Màn hình có bốn chỉ số: số SKU, số mặt hàng sắp hết, số cần theo dõi và số đơn chờ duyệt. Dùng bộ lọc **Nhóm hàng** và **Trạng thái** để thu hẹp bảng.
+Trong **Tình hình toàn cửa hàng**, bốn chỉ số là số SKU, số SKU sắp hết, số SKU cần theo dõi và số đơn chờ duyệt. Chúng **không đổi** khi lọc danh sách bên dưới.
+
+Tại **Tra cứu mặt hàng**, nhập mã hoặc tên (có thể gõ không dấu), rồi lọc **Nhóm hàng** và **Trạng thái**. Bảng ưu tiên mã có ít ngày đủ bán nhất. Nếu thấy thông báo không có kết quả, thử **Xóa bộ lọc** trước khi kết luận thiếu dữ liệu. Ghi lại SKU, bấm **Xem dự báo nhu cầu** rồi chọn lại mã đó; nút tắt chỉ chuyển màn hình, không tạo dự báo mới.
+
+[Xem ảnh chụp Tổng quan tồn kho](media/inventory-overview.webp) (bản demo 30 SKU).
 
 | Trường hoặc trạng thái | Cách hiểu |
 | --- | --- |
@@ -57,14 +61,14 @@ Màn hình có bốn chỉ số: số SKU, số mặt hàng sắp hết, số c�
 | Cần theo dõi | Chưa sắp hết nhưng nhỏ hơn lead time cộng chu kỳ đặt |
 | Không bán | Không tính được số ngày đủ bán do mức bán trung bình bằng 0; cần xem thêm lịch sử |
 
-Nếu bảng trống, quản lý cần nhập danh mục, bán hàng và tồn kho tại **Dữ liệu**. Thông tin thiếu không nên được diễn giải thành cửa hàng chắc chắn có tồn bằng 0.
+Nếu chưa có dữ liệu nguồn dù không lọc, quản lý kiểm tra danh mục, bán hàng và tồn kho tại **Dữ liệu**. Thông tin thiếu không nên được diễn giải thành cửa hàng chắc chắn có tồn bằng 0.
 
 ## 5. Dự báo
 
 1. Chọn **Mặt hàng** theo mã/tên.
-2. Đọc lịch sử nhu cầu và đường dự báo; khoảng dự báo thể hiện độ bất định, không bảo đảm doanh số sẽ nằm trong khoảng đó.
-3. Xem tên mô hình và bảng các tuần dự báo nếu đã có lần chạy.
-4. Nếu có `backtest_long.csv.gz`, chọn mô hình để so sánh dự báo quá khứ.
+2. Nếu đã có dự báo, **Kỳ dự báo đầu tiên** cho biết đơn vị, dự báo điểm, khoảng 10–90% và số tuần. Khoảng này thể hiện độ bất định, không bảo đảm doanh số thực sẽ nằm trong khoảng.
+3. **Nhu cầu theo tuần** đặt lịch sử đã hiệu chỉnh (đường liền) cạnh dự báo đã lưu (đường nét đứt). Xem số cụ thể ở **Bảng dự báo theo tuần** hoặc **Số liệu lịch sử theo tuần**.
+4. Nếu có tệp thực nghiệm, mở **Backtest trong bộ kết quả thực nghiệm** rồi chọn mô hình. Biểu đồ quá khứ dùng dữ liệu của tệp, tách khỏi biểu đồ cửa hàng. **Sai số backtest toàn bộ SKU** không phải sai số riêng của SKU đang xem.
 
 Lịch sử nhu cầu có hiệu chỉnh ngày hết hàng; không đồng nhất với doanh số thuần xuất từ POS. Muốn tạo dự báo/đơn mới, dùng nút chạy quy trình tại **Đơn đặt hàng**. Việc đổi mặt hàng để xem biểu đồ không tự tạo thêm đơn.
 
@@ -74,11 +78,13 @@ Lịch sử nhu cầu có hiệu chỉnh ngày hết hàng; không đồng nhấ
 
 Nhấn **Chạy quy trình đặt hàng tuần ngay** nếu có quyền. Chờ thông báo hoàn thành và xem các đơn được nhóm theo NCC. Hệ thống chặn tạo đợt mới nếu còn đơn nháp/chờ duyệt/đã duyệt chưa xử lý; không bấm liên tục để cố vượt chặn.
 
-Bộ lọc mặc định chỉ chọn nháp, chờ duyệt và đã duyệt. Muốn xem đơn đã gửi/đã nhận/đã hủy, thêm trạng thái tương ứng. Chọn mã ở **Xem chi tiết đơn** để kiểm tra đúng PO.
+Ba chỉ số đầu trang cho biết có bao nhiêu đơn chờ duyệt, đã duyệt chưa gửi và đã gửi nhưng chưa nhận đủ, tính trên toàn bộ danh sách. Bộ lọc **Trạng thái** mặc định chỉ chọn nháp, chờ duyệt và đã duyệt. Muốn xem đơn đã gửi/đã nhận/đã hủy, thêm trạng thái tương ứng. Chọn mã ở **Xem chi tiết đơn** để kiểm tra đúng PO.
 
 ### Kiểm tra và sửa
 
-Đọc NCC, tổng tiền, ngày dự kiến giao, lượng đề xuất, lượng chốt, số thùng và các cờ cảnh báo. Các trường tồn an toàn, mức mục tiêu và nhu cầu trong thời gian chờ giải thích cách tính lượng đặt.
+Trong **Chi tiết đơn**, kiểm tra nhà cung cấp, trạng thái, giá trị, ngày dự kiến giao và từng dòng. Đối chiếu lượng đề xuất với lượng chốt theo đúng đơn vị và quy cách thùng; mở **Vì sao đề xuất số lượng này?** để xem tồn an toàn, mức tồn mục tiêu và nhu cầu trong thời gian chờ. Mục các mặt hàng bị chặn (nếu có) thuộc kế hoạch gần nhất, không chỉ riêng PO được chọn.
+
+[Xem ảnh chụp màn hình Đơn đặt hàng](media/inventory-purchase-order.webp) trong cùng bản demo.
 
 Để sửa đơn nháp/chờ duyệt:
 
@@ -147,7 +153,7 @@ Snapshot cùng SKU/ngày có thể được cập nhật. Đó phải là kiểm
 ## 8. Nhận hàng
 
 1. Mở **Nhận hàng**, chọn **Đơn đang giao**. Chỉ các đơn `sent` xuất hiện.
-2. Đối chiếu các cột **Đã đặt**, **Đã nhận**, **Đơn vị**.
+2. Tại **Tiến độ nhận hàng**, xem số dòng hoàn tất; đối chiếu **Đã đặt**, **Đã nhận**, **Còn phải nhận** và **Đơn vị** theo từng SKU. Không cộng những dòng bán bằng các đơn vị khác nhau.
 3. Điền **Nhận lần này** theo đơn vị lẻ ghi trong bảng, không phải mặc định theo thùng.
 4. Bấm **Xác nhận nhập kho** và kiểm tra thông báo.
 
@@ -183,11 +189,11 @@ Một thùng 24 hộp phải được khai đúng là 24; sai quy cách có th�
 
 **Nhật ký agent** cho xem lần chạy, yêu cầu, công cụ, lỗi/guardrail và hành động người dùng. Dùng mã PO/SKU hoặc lần chạy để đối chiếu; đây là màn hình kỹ thuật dành cho quản lý.
 
-**Đánh giá hệ thống** có bốn tab: Dự báo, Mô phỏng tồn kho, Metric agent và Kịch bản agent. Các bảng/biểu đồ được đọc từ file trong `RESULTS_DIR`, không phải thí nghiệm mới được chạy khi mở tab. Phân biệt ngân sách khi so sánh chính sách và phân biệt LLM offline với LLM thật.
+**Đánh giá hệ thống** có bốn tab: Dự báo, Mô phỏng tồn kho, Metric agent và Kịch bản agent. Các bảng/biểu đồ được đọc từ file trong `RESULTS_DIR`, không phải thí nghiệm mới được chạy khi mở tab. Trong **Mô phỏng tồn kho**, dùng **Ngân sách mô phỏng mỗi tuần** để không so hai chính sách dưới hai hạn mức khác nhau. Trong tab agent, hậu tố `offline` chỉ kết quả của bộ theo luật, không phải LLM thật. Mỗi nhóm bảng ghi nguồn; phần thiếu tệp không có nghĩa điểm bằng 0.
 
-Tab mùa Tết hiện lấy kết quả từ giai đoạn chọn mô hình, không phải đánh giá Tết độc lập. Nếu chưa có file kết quả, giao diện báo thiếu dữ liệu; việc này không đồng nghĩa phần quản lý đơn hàng bị hỏng.
+Bảng mùa Tết trong tab Dự báo lấy kết quả từ giai đoạn chọn mô hình, không phải đánh giá Tết độc lập. Nếu chưa có file kết quả, giao diện báo thiếu dữ liệu; việc này không đồng nghĩa phần quản lý đơn hàng bị hỏng.
 
-Để biết dữ liệu dùng seed nào và cách chia tập, đọc [DATASET.md](DATASET.md). Để tự chạy/tải lại số liệu thay cho chỉ xem bảng lưu sẵn, dùng [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+Muốn hiểu nên kết luận gì từ các con số trên màn hình, đọc [báo cáo kỹ thuật](BAO_CAO.md). Để biết dữ liệu dùng seed nào và cách chia tập, đọc [DATASET.md](DATASET.md). Để tự chạy/tải lại số liệu thay cho chỉ xem bảng lưu sẵn, dùng [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
 
 ## 12. Chat và Telegram
 

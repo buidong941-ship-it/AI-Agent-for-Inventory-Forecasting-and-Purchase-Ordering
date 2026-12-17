@@ -33,7 +33,10 @@ from src.po_builder.builder import BLOCK_REASONS  # noqa: E402
 from src.service import GuardrailError, InventoryService, fmt_vnd, proposal_text  # noqa: E402
 from src.auth import authenticate, demo_identity, session_valid, allow_attempt  # noqa: E402
 
-st.set_page_config(page_title="Trợ lý tồn kho", page_icon="🛒", layout="wide")
+from dashboard.presentation import apply_style, banner, search_key, stock_distribution, store_label  # noqa: E402
+
+st.set_page_config(page_title="Trợ lý tồn kho", page_icon="📦", layout="wide")
+apply_style()
 
 DB_PATH = os.getenv("DB_PATH") or get_settings().db_path
 RESULTS_DIR = Path(os.getenv("RESULTS_DIR") or get_settings().results_dir)
@@ -58,8 +61,9 @@ def svc() -> InventoryService:
 
 identity = demo_identity() or session_valid(st.session_state.get("login", {}))
 if identity is None:
-    st.title("Đăng nhập cửa hàng")
-    with st.form("login", clear_on_submit=True):
+    banner("Trợ lý tồn kho", "Đăng nhập cửa hàng",
+           "Đăng nhập bằng tài khoản nội bộ để mở các màn hình theo vai trò của bạn.")
+    with st.form("inventory_signin_form", clear_on_submit=True):
         username = st.text_input("Tài khoản")
         password = st.text_input("Mật khẩu", type="password")
         if st.form_submit_button("Đăng nhập"):
@@ -73,35 +77,57 @@ if identity is None:
     st.stop()
 
 S = svc()
-st.sidebar.title("🛒 " + S.settings.store_name)
-st.sidebar.caption(f"Dữ liệu đến {S.as_of}")
-AI = ai_stack()
-if AI.startswith("none"):
-    st.sidebar.warning("Chưa cấu hình LLM: chat chưa dùng được, đơn hàng vẫn được tính bằng code.")
-elif AI == "offline":
-    st.sidebar.warning("Chế độ test offline theo luật, KHÔNG dùng LLM.")
-else:
-    st.sidebar.caption(f"AI: {AI}")
+store_label(S.settings.store_name)
+st.sidebar.caption(f"Ngày tham chiếu: {S.as_of:%d/%m/%Y}")
 allowed_pages = [p for p in PAGES if (p not in ("Cấu hình", "Dữ liệu", "Vận hành", "Nhật ký agent") or identity.can("config"))
                  and (p != "Nhận hàng" or identity.can("receive"))
                  and (p != "Chat thử" or identity.can("chat"))]
-page = st.sidebar.radio("Màn hình", allowed_pages)
+# A stored shortcut must never reopen a screen removed after a role change.
+if st.session_state.get("inventory_screen", allowed_pages[0]) not in allowed_pages:
+    st.session_state["inventory_screen"] = allowed_pages[0]
+page = st.sidebar.radio("Màn hình", allowed_pages, key="inventory_screen")
 user = identity.name
-st.sidebar.caption(f"Người thao tác: {user} · {identity.role}")
+st.sidebar.divider()
+role_name = {"manager": "Quản lý", "buyer": "Nhân viên mua hàng", "warehouse": "Thủ kho",
+             "viewer": "Người xem"}.get(identity.role, identity.role)
+st.sidebar.text(f"Người thao tác: {user} · {role_name}")
+AI = ai_stack()
+if AI.startswith("none"):
+    st.sidebar.info("Chưa cấu hình LLM. Bạn vẫn có thể xem tồn kho và tính đơn bằng code.")
+elif AI.startswith("offline"):
+    st.sidebar.caption("AI: mô phỏng theo luật (offline), không sử dụng LLM.")
+else:
+    st.sidebar.text(f"AI: {AI}")
 if demo_identity():
-    st.sidebar.warning("Dữ liệu demo; gửi đơn chỉ mô phỏng khi chưa có kênh thật.")
+    st.sidebar.warning("Phiên demo. Gửi đơn chỉ mô phỏng khi chưa có kênh gửi thật.")
 elif st.sidebar.button("Đăng xuất"):
     st.session_state.pop("login", None)
     S.close()
     st.rerun()
 
 
+def _open_screen(target: str) -> None:
+    # Shortcuts are read-only navigation and cannot select a page hidden from this role.
+    if target in allowed_pages:
+        st.session_state["inventory_screen"] = target
+
+
+def _clear_stock_filters() -> None:
+    for key, default in (("stock_query", ""), ("stock_categories", []), ("stock_levels", [])):
+        st.session_state[key] = default
+
+
 # ============================================================================ 1. tổng quan tồn kho
 def page_inventory():
-    st.header("Tổng quan tồn kho")
+    banner("Điều hành / Tồn kho", "Tổng quan tồn kho",
+           "Xem mặt hàng nào cần chú ý trước lần đặt tiếp theo.", f"Ngày tham chiếu · {S.as_of:%d/%m/%Y}")
     inv = pd.DataFrame(S.inventory_status())
     if inv.empty:
-        st.info("Chưa có hàng hóa. Quản lý cần nhập danh mục và CSV tồn kho/bán hàng tại Dữ liệu.")
+        if identity.can("config"):
+            st.info("Chưa có mặt hàng để hiển thị. Mở Dữ liệu để nhập danh mục và CSV tồn kho, bán hàng.")
+            st.button("Mở Dữ liệu", on_click=_open_screen, args=("Dữ liệu",), key="stock_open_data")
+        else:
+            st.info("Chưa có mặt hàng để hiển thị. Hãy nhờ quản lý kiểm tra danh mục và dữ liệu nhập kho.")
         return
     prods = S.products().set_index("sku_id")
     inv["category"] = inv["sku_id"].map(prods["category"])
@@ -119,32 +145,57 @@ def page_inventory():
         return "🟢 Đủ hàng"
 
     inv["trạng thái"] = inv.apply(level, axis=1)
+    labels = ("🔴 Sắp hết", "🟡 Cần theo dõi", "🟢 Đủ hàng", "⚪ Không bán")
+    totals = inv["trạng thái"].value_counts()
+    counts = [int(totals.get(label, 0)) for label in labels]
+    st.subheader("Tình hình toàn cửa hàng")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Số SKU", len(inv))
-    c2.metric("🔴 Sắp hết", int((inv["trạng thái"] == "🔴 Sắp hết").sum()))
-    c3.metric("🟡 Cần theo dõi", int((inv["trạng thái"] == "🟡 Cần theo dõi").sum()))
-    c4.metric("Đơn chờ duyệt", len(S.list_pos("pending_approval")))
-    f1, f2 = st.columns(2)
-    cats = f1.multiselect("Nhóm hàng", sorted(inv["category"].dropna().unique()))
-    levels = f2.multiselect("Trạng thái", sorted(inv["trạng thái"].unique()))
+    c1.metric("Số SKU", len(inv), help="Số mã hàng đang hoạt động trong danh mục.")
+    c2.metric("Sắp hết", counts[0], help="Số ngày đủ bán ngắn hơn thời gian chờ nhà cung cấp giao hàng.")
+    c3.metric("Cần theo dõi", counts[1], help="Chưa sắp hết, nhưng có thể thiếu trước lần đặt kế tiếp.")
+    c4.metric("Đơn chờ duyệt", len(S.list_pos("pending_approval")),
+              help="Đếm đơn ở trạng thái chờ duyệt, không phải số dòng hàng.")
+    stock_distribution(counts)
+
+    st.subheader("Tra cứu mặt hàng")
+    st.caption("Bộ lọc chỉ áp dụng cho danh sách bên dưới. Các chỉ số phía trên luôn tính cho toàn cửa hàng.")
+    f0, f1, f2 = st.columns([1.4, 1, 1])
+    query = f0.text_input("Tìm mã hoặc tên hàng", key="stock_query", placeholder="Nhập mã SKU hoặc tên hàng…")
+    cats = f1.multiselect("Nhóm hàng", sorted(inv["category"].dropna().unique()), key="stock_categories")
+    levels = f2.multiselect("Trạng thái", [label for label in labels if label in totals.index], key="stock_levels")
     view = inv
+    if needle := search_key(query):
+        skus = view["sku_id"].map(search_key)
+        names = view["name"].map(search_key)
+        view = view[skus.str.contains(needle, regex=False) | names.str.contains(needle, regex=False)]
     if cats:
         view = view[view["category"].isin(cats)]
     if levels:
         view = view[view["trạng thái"].isin(levels)]
     view = view.sort_values("days_of_cover", na_position="last")
-    cols = ["trạng thái", "sku_id", "name", "category", "abc", "on_hand", "on_order", "avg_daily_sales_28d",
-            "days_of_cover", "lead_time_days"]
-
-    def color(row):
-        bg = {"🔴": "#fde2e1", "🟡": "#fff4cc"}.get(str(row["trạng thái"])[:1], "")
-        return [f"background-color: {bg}" if bg else "" for _ in row]
-
-    st.dataframe(view[cols].style.apply(color, axis=1), use_container_width=True, hide_index=True,
-                 column_config={"name": "Tên hàng", "on_hand": "Tồn", "on_order": "Đang về",
-                                "avg_daily_sales_28d": "Bán TB/ngày", "days_of_cover": "Số ngày đủ bán",
-                                "lead_time_days": "Lead time (ngày)"})
-    st.caption("🔴 số ngày đủ bán < lead time · 🟡 < lead time + chu kỳ đặt hàng")
+    if query or cats or levels:
+        st.button("Xóa bộ lọc", on_click=_clear_stock_filters, key="stock_reset")
+    if view.empty:
+        st.info("Không tìm thấy mặt hàng khớp với bộ lọc. Thử tên ngắn hơn hoặc xóa bộ lọc.")
+    else:
+        st.caption(f"Hiển thị {len(view)}/{len(inv)} SKU · Xếp theo số ngày đủ bán, ít nhất trước.")
+        cols = ["trạng thái", "sku_id", "name", "category", "abc", "on_hand", "on_order", "avg_daily_sales_28d",
+                "days_of_cover", "lead_time_days"]
+        st.dataframe(view[cols], use_container_width=True, hide_index=True,
+                     column_config={"trạng thái": "Trạng thái", "sku_id": "Mã SKU", "name": "Tên hàng",
+                                    "category": "Nhóm hàng", "abc": "Hạng ABC", "on_hand": "Tồn",
+                                    "on_order": "Đang về", "avg_daily_sales_28d": "Bán TB/ngày (28 ngày)",
+                                    "days_of_cover": "Số ngày đủ bán", "lead_time_days": "Thời gian giao (ngày)"})
+    with st.expander("Cách đọc cảnh báo tồn kho"):
+        st.markdown(
+            f"**Sắp hết:** số ngày đủ bán ngắn hơn thời gian giao hàng. "
+            f"**Cần theo dõi:** chưa sắp hết, nhưng số ngày đủ bán thấp hơn thời gian giao "
+            f"cộng chu kỳ đặt ({review} ngày). **Đủ hàng:** đạt hoặc vượt ngưỡng này. "
+            "**Không bán:** không tính được số ngày đủ bán vì mức bán trung bình trong 28 ngày bằng 0."
+        )
+    nav1, nav2 = st.columns(2)
+    nav1.button("Xem dự báo nhu cầu", on_click=_open_screen, args=("Dự báo",), key="stock_open_forecast")
+    nav2.button("Mở danh sách đơn đặt hàng", on_click=_open_screen, args=("Đơn đặt hàng",), key="stock_open_orders")
 
 
 # ============================================================================ 2. dự báo
@@ -165,61 +216,99 @@ def backtest_long(path: str) -> pd.DataFrame | None:
 
 def page_forecast():
     st.header("Dự báo nhu cầu")
-    if S.products().empty:
-        st.info("Chưa có danh mục để dự báo; hãy nhập dữ liệu trước")
-        return
+    st.caption("Chọn một mặt hàng để đối chiếu lịch sử đã hiệu chỉnh với lần dự báo gần nhất được lưu.")
     prods = S.products()
+    if prods.empty:
+        st.info("Chưa có mặt hàng. Người quản lý có thể nhập danh mục ở màn hình Dữ liệu.")
+        return
     label = prods["sku_id"] + " – " + prods["name"]
     choice = st.selectbox("Mặt hàng", label)
-    sku = choice.split(" – ")[0]
+    product = prods.loc[label == choice].iloc[0]
+    sku, unit = product["sku_id"], product["unit"]
     revision = S.conn.execute("SELECT version FROM data_revisions WHERE name='forecast'").fetchone()[0]
     Y = weekly_history(DB_PATH, str(S.as_of), revision)
-    hist = Y[sku].iloc[-52:].rename("y").reset_index()
-    hist.columns = ["week", "value"]
-    hist["series"] = "Lịch sử nhu cầu (đã hiệu chỉnh hết hàng)"
+    hist = Y[sku].iloc[-52:].rename("value").rename_axis("week").reset_index()
     fc = S.forecasts()
-    f = fc[fc["sku_id"] == sku].copy()
-    layers = []
-    base = alt.Chart(hist).mark_line(point=True).encode(x=alt.X("week:T", title="Tuần"),
-                                                         y=alt.Y("value:Q", title="Số lượng / tuần"),
-                                                         color=alt.Color("series:N", title=""))
-    layers.append(base)
-    if len(f):
+    f = fc[fc["sku_id"] == sku].sort_values("horizon").copy()
+    model_used = None
+    if not f.empty:
+        first = f.iloc[0]
+        model_used = first["model_name"]
+        st.subheader("Kỳ dự báo đầu tiên")
+        st.caption(f"Tuần bắt đầu {first['period_start']} · Mô hình: {model_used} · Đơn vị: {unit}")
+        a, b, c = st.columns(3)
+        a.metric("Dự báo kỳ đầu", f"{first['yhat']:.1f}")
+        b.metric("Khoảng 10–90%", f"{first['yhat_lower']:.1f} – {first['yhat_upper']:.1f}")
+        c.metric("Số tuần dự báo", len(f))
+    else:
+        st.info("Chưa có dự báo đã lưu cho mặt hàng này. Biểu đồ chỉ hiển thị dữ liệu sẵn có; "
+                "người có quyền chạy quy trình tuần tại Đơn đặt hàng để tạo dự báo.")
+
+    st.subheader("Nhu cầu theo tuần")
+    st.caption("Đường liền: lịch sử tối đa 52 tuần, có hiệu chỉnh khi hết hàng. "
+               "Đường đứt: dự báo điểm. Vùng tô: khoảng ước tính 10–90%, không phải lượng cần mua.")
+    # One shared coordinate system; each tooltip keeps the SKU's own unit.
+    x = alt.X("week:T", title="Tuần", axis=alt.Axis(format="%m/%Y", tickCount=6))
+    y_title = f"Nhu cầu ({unit}/tuần)"
+    y = alt.Y("value:Q", title=y_title, scale=alt.Scale(zero=True))
+    t_week = alt.Tooltip("week:T", title="Tuần bắt đầu", format="%d/%m/%Y")
+    history = alt.Chart(hist).mark_line(color="#247a75", point=True).encode(
+        x=x, y=y, tooltip=[t_week, alt.Tooltip("value:Q", title=f"Lịch sử ({unit})", format=".1f")])
+    layers = [history]
+    if not f.empty:
         f["week"] = pd.to_datetime(f["period_start"])
-        band = alt.Chart(f).mark_area(opacity=0.2, color="#f58518").encode(x="week:T", y="yhat_lower:Q",
-                                                                           y2="yhat_upper:Q")
-        line = alt.Chart(f.assign(series="Dự báo")).mark_line(strokeDash=[5, 3], point=True).encode(
-            x="week:T", y="yhat:Q", color="series:N")
+        band = alt.Chart(f).mark_area(opacity=0.18, color="#d18630").encode(
+            x=x, y=alt.Y("yhat_lower:Q", title=y_title), y2="yhat_upper:Q")
+        line = alt.Chart(f).mark_line(color="#aa5a0d", strokeDash=[7, 4], point=True).encode(
+            x=x, y=alt.Y("yhat:Q", title=y_title),
+            tooltip=[t_week, alt.Tooltip("yhat:Q", title=f"Dự báo ({unit})", format=".1f"),
+                     alt.Tooltip("yhat_lower:Q", title="Cận dưới", format=".1f"),
+                     alt.Tooltip("yhat_upper:Q", title="Cận trên", format=".1f")])
         layers += [band, line]
+    st.altair_chart(alt.layer(*layers).properties(height=300).interactive(), use_container_width=True)
+    if not f.empty:
+        st.subheader("Bảng dự báo theo tuần")
+        st.dataframe(f[["period_start", "yhat", "yhat_lower", "yhat_upper"]].round(1), hide_index=True,
+                     use_container_width=True, column_config={"period_start": "Tuần bắt đầu", "yhat": f"Dự báo ({unit})",
+                                                              "yhat_lower": "Cận dưới", "yhat_upper": "Cận trên"})
+    with st.expander("Số liệu lịch sử theo tuần"):
+        st.dataframe(hist, hide_index=True, use_container_width=True,
+                     column_config={"week": "Tuần bắt đầu", "value": f"Nhu cầu đã hiệu chỉnh ({unit})"})
     bt = backtest_long(str(RESULTS_DIR / "backtest_long.csv.gz"))
-    model_used = f["model_name"].iloc[0] if len(f) else None
     if bt is not None:
-        b = bt[(bt["sku_id"] == sku)]
-        models = sorted(b["model"].unique())
-        sel = st.multiselect("So sánh dự báo backtest (quá khứ)", models,
-                             default=[m for m in [model_used, "ma4"] if m in models])
-        if sel:
-            b = b[b["model"].isin(sel) & (b["h"] <= 4)].copy()
-            b["series"] = "Backtest " + b["model"]
-            layers.append(alt.Chart(b).mark_line(opacity=0.8).encode(x="week:T", y="yhat:Q", color="series:N",
-                                                                      detail="origin:N"))
-    st.altair_chart(alt.layer(*layers).interactive(), use_container_width=True)
-    c1, c2 = st.columns(2)
-    if len(f):
-        c1.write(f"**Mô hình:** `{model_used}` · khoảng dự báo 10–90%")
-        c1.dataframe(f[["period_start", "yhat", "yhat_lower", "yhat_upper"]].round(1), hide_index=True)
+        b = bt[bt["sku_id"] == sku]
+        with st.expander("Backtest trong bộ kết quả thực nghiệm"):
+            st.caption("Nguồn: backtest_long.csv.gz. Biểu đồ riêng theo SKU trong tệp, không ghép với dữ liệu "
+                       "cửa hàng. Các mốc có thể thuộc cả giai đoạn chọn mô hình và giai đoạn đánh giá.")
+            models = sorted(b["model"].unique())
+            if not models:
+                st.info("Không tìm thấy mã hàng này trong bộ backtest.")
+            else:
+                sel = st.multiselect("So sánh dự báo backtest (quá khứ)", models)
+                if sel:
+                    b = b[b["model"].isin(sel) & (b["h"] <= 4)]
+                    if b.empty:
+                        st.info("Không có dự báo ở bốn bước đầu cho lựa chọn này.")
+                    else:
+                        st.altair_chart(alt.Chart(b).mark_line(point=True).encode(
+                            x=x, y=alt.Y("yhat:Q", title="Nhu cầu / tuần trong bộ thực nghiệm"),
+                            color=alt.Color("model:N", title="Mô hình"), detail="origin:N",
+                            tooltip=[t_week, alt.Tooltip("origin_date:T", title="Mốc backtest", format="%d/%m/%Y"),
+                                     alt.Tooltip("model:N", title="Mô hình"),
+                                     alt.Tooltip("yhat:Q", title="Backtest", format=".1f")]),
+                            use_container_width=True)
     sel_path = RESULTS_DIR / "backtest_overall.csv"
-    if sel_path.exists():
-        c2.write("**Sai số backtest toàn bộ SKU (mốc thường)**")
-        c2.dataframe(pd.read_csv(sel_path).sort_values("wape").round(3), hide_index=True)
+    if sel_path.is_file():
+        with st.expander("Sai số backtest toàn bộ SKU"):
+            st.caption("Nguồn: backtest_overall.csv. WAPE nhỏ hơn là tốt hơn; đây là kết quả toàn bộ SKU, không riêng mặt hàng trên.")
+            st.dataframe(pd.read_csv(sel_path).sort_values("wape").round(3), hide_index=True, use_container_width=True)
 
 
 # ============================================================================ 3. đơn đặt hàng
 def page_orders():
     st.header("Đơn đặt hàng")
     pos = S.list_pos()
-    if pos.empty:
-        st.info("Chưa có đơn nào. Bấm nút để chạy quy trình tuần.")
+    st.caption("Kiểm tra đề xuất theo nhà cung cấp, đối chiếu lý do mua rồi mới duyệt và gửi đơn.")
     statuses = st.multiselect("Trạng thái", list(STATUS_VI), default=["pending_approval", "approved", "draft"],
                               format_func=STATUS_VI.get)
     if st.button("▶ Chạy quy trình đặt hàng tuần ngay", disabled=not identity.can("run")):
@@ -233,36 +322,80 @@ def page_orders():
                 return
         st.success(out["message"])
         pos = S.list_pos()
+    a, b, c = st.columns(3)
+    a.metric("Đơn chờ duyệt", int((pos["status"] == "pending_approval").sum()))
+    b.metric("Đã duyệt, chưa gửi", int((pos["status"] == "approved").sum()))
+    c.metric("Đã gửi, chờ nhận đủ", int((pos["status"] == "sent").sum()))
     view = pos[pos["status"].isin(statuses)] if statuses else pos
     sup = S.suppliers().set_index("supplier_id")["name"]
-    show = view.assign(ncc=view["supplier_id"].map(sup), trạng_thái=view["status"].map(STATUS_VI),
-                       tổng=view["total_amount"].map(fmt_vnd))
-    st.dataframe(show[["po_id", "ncc", "trạng_thái", "tổng", "expected_delivery", "approved_by", "approved_at",
-                       "created_at"]], hide_index=True, use_container_width=True)
+    st.subheader("Danh sách đơn")
+    if view.empty:
+        if pos.empty:
+            st.info("Chưa có đơn. Người có quyền có thể chạy quy trình tuần để lập đề xuất từ dữ liệu của cửa hàng.")
+        else:
+            st.info("Không có đơn khớp bộ lọc. Xóa lựa chọn Trạng thái để xem tất cả các đơn.")
+    else:
+        st.caption(f"Đang hiển thị {len(view)}/{len(pos)} đơn. Các chỉ số phía trên tính trên toàn bộ danh sách.")
+        show = view.assign(ncc=view["supplier_id"].map(sup).fillna(view["supplier_id"]),
+                           state=view["status"].map(STATUS_VI).fillna(view["status"]),
+                           amount=view["total_amount"].map(fmt_vnd))
+        st.dataframe(show[["po_id", "ncc", "state", "amount", "expected_delivery", "approved_by", "approved_at",
+                           "created_at"]], hide_index=True, use_container_width=True,
+                     column_config={"po_id": "Mã đơn", "ncc": "Nhà cung cấp", "state": "Trạng thái",
+                                    "amount": "Giá trị đơn", "expected_delivery": "Dự kiến giao",
+                                    "approved_by": "Người duyệt", "approved_at": "Duyệt lúc", "created_at": "Tạo lúc"})
     blocked = S.blocked_lines()
     if blocked:
         with st.expander(f"⚠ {len(blocked)} mặt hàng cần đặt nhưng chưa có trong đơn, cần bạn quyết định"):
+            st.caption("Các dòng vướng giới hạn trong kế hoạch gần nhất, không chỉ của đơn đang chọn.")
             st.dataframe(pd.DataFrame(blocked).assign(
-                reasons=["; ".join(BLOCK_REASONS[x] for x in b["reasons"]) for b in blocked]),
-                hide_index=True, use_container_width=True)
+                reasons=["; ".join(BLOCK_REASONS.get(x, x) for x in b["reasons"]) for b in blocked]),
+                hide_index=True, use_container_width=True,
+                column_config={"sku_id": "SKU", "name": "Tên hàng", "reasons": "Lý do chưa đặt",
+                               "q_raw": "Lượng cần (trước ràng buộc)", "on_hand": "Tồn kho", "on_order": "Đang về",
+                               "pack_size": "Quy cách thùng", "shelf_life_days": "Hạn dùng (ngày)",
+                               "forecast_daily": "Dự báo/ngày", "days_to_sell_one_pack": "Ngày bán hết một thùng"})
     if view.empty:
         return
     po_id = st.selectbox("Xem chi tiết đơn", view["po_id"])
     po = S.get_po(po_id)
-    st.subheader(f"{po_id} · {sup.get(po['supplier_id'], po['supplier_id'])} · {fmt_vnd(po['total_amount'])} · "
-                 f"{STATUS_VI.get(po['status'])}")
+    st.subheader("Chi tiết đơn")
+    st.text(f"{po_id}  ·  {sup.get(po['supplier_id'], po['supplier_id'])}")
+    a, b, c = st.columns(3)
+    a.metric("Trạng thái đơn", STATUS_VI.get(po["status"], po["status"]))
+    b.metric("Giá trị đơn", fmt_vnd(po["total_amount"]))
+    c.metric("Dự kiến giao", po["expected_delivery"] or "Chưa xác định")
     rows = []
-    for l in po["lines"]:
-        r = json.loads(l["reason_json"] or "{}")
-        rows.append(dict(sku_id=l["sku_id"], tên=l["name"], đề_xuất=l["suggested_qty"], chốt=l["final_qty"],
-                         thùng=l["final_qty"] / max(l["pack_size"], 1), giá_nhập=l["unit_cost"],
-                         dự_báo_ngày=r.get("forecast_daily"), nhu_cầu_L_R=r.get("demand_lead_review"),
-                         tồn=r.get("on_hand"), đang_về=r.get("on_order"), lead_time=r.get("lead_time_days"),
-                         tồn_an_toàn=r.get("safety_stock"), mức_mục_tiêu_S=r.get("order_up_to"),
-                         vị_thế_IP=r.get("inventory_position"), Q_thô=r.get("q_raw"), MOQ=r.get("moq"),
-                         cờ=", ".join(json.loads(l["flags_json"] or "[]"))))
+    details = []
+    flags_vi = {"below_moq": "Nhu cầu thấp so với mức mua tối thiểu", "shelf_life_cap": "Giới hạn hạn dùng",
+                "shelf_life_vs_moq": "Hạn dùng xung đột mức mua tối thiểu", "capped_max_qty": "Chạm hạn mức số lượng",
+                "reduced_by_budget": "Giảm theo ngân sách"}
+    for line in po["lines"]:
+        r = json.loads(line["reason_json"] or "{}")
+        sku = line["sku_id"]
+        flags = [flags_vi.get(x, x) for x in json.loads(line["flags_json"] or "[]")]
+        rows.append({"SKU": sku, "Tên hàng": line["name"], "Đơn vị": line["unit"], "Đề xuất": line["suggested_qty"],
+                     "Số lượng chốt": line["final_qty"], "Số thùng": line["final_qty"] / max(line["pack_size"], 1),
+                     "Đơn giá (₫)": line["unit_cost"], "Lưu ý": "; ".join(flags)})
+        details.append({"SKU": sku, "Đơn vị": line["unit"], "Dự báo/ngày": r.get("forecast_daily"),
+                        "Nhu cầu trong kỳ bảo vệ": r.get("demand_lead_review"), "Tồn kho": r.get("on_hand"),
+                        "Đang về": r.get("on_order"), "Thời gian giao (ngày)": r.get("lead_time_days"),
+                        "Tồn an toàn": r.get("safety_stock"), "Mức mục tiêu (S)": r.get("order_up_to"),
+                        "Vị thế tồn kho (IP)": r.get("inventory_position"), "Lượng cần trước ràng buộc": r.get("q_raw"),
+                        "Mức mua tối thiểu": r.get("moq")})
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    st.caption("Q thô = S − IP; S = nhu cầu dự báo trong (lead time + chu kỳ) + tồn an toàn; sau đó làm tròn thùng, MOQ, hạn dùng, ngân sách.")
+    with st.expander("Vì sao đề xuất số lượng này?"):
+        st.write("Lượng cần trước ràng buộc dựa trên chênh lệch giữa mức tồn mục tiêu (S) và vị thế tồn kho (IP). "
+                 "Mức mục tiêu gồm nhu cầu trong thời gian chờ giao và chu kỳ đặt hàng, cộng tồn an toàn. "
+                 "Số lượng đề xuất còn phụ thuộc quy cách thùng, mức mua tối thiểu, hạn dùng, hạn mức và ngân sách.")
+        st.dataframe(pd.DataFrame(details), hide_index=True, use_container_width=True)
+    st.subheader("Xử lý đơn")
+    st.caption({"draft": "Đơn nháp chưa được duyệt. Kiểm tra lượng chốt trước khi duyệt.",
+                "pending_approval": "Kiểm tra lượng chốt và lý do mua. Duyệt đơn không đồng nghĩa với gửi nhà cung cấp.",
+                "approved": "Đã duyệt. Xuất file đơn chưa phải là xác nhận nhà cung cấp đã nhận đơn.",
+                "sent": "Đơn đã gửi; ghi nhận từng đợt giao ở màn hình Nhận hàng nếu bạn có quyền.",
+                "received": "Đơn đã nhận đủ; xem lịch sử bên dưới.",
+                "cancelled": "Đơn đã hủy; xem lịch sử bên dưới."}.get(po["status"], po["status"]))
     editable = po["status"] in ("draft", "pending_approval") and identity.can("edit")
     if editable:
         with st.expander("✏️ Sửa số lượng"):
@@ -312,19 +445,29 @@ def page_orders():
 
 def page_receipts():
     st.header("Nhận hàng")
+    st.caption("Đối chiếu lượng đã đặt và lượng đã nhận trước khi ghi nhận một đợt giao.")
     orders = S.list_pos("sent")
     if orders.empty:
-        st.info("Chưa có đơn đang chờ nhận")
+        st.info("Không có đơn đã gửi đang chờ nhận. Đơn chỉ mới duyệt hoặc xuất file chưa xuất hiện ở đây.")
         return
     po_id = st.selectbox("Đơn đang giao", orders['po_id'])
     po = S.get_po(po_id)
     rows = [{"SKU": l['sku_id'], "Tên hàng": l['name'], "Đơn vị": l['unit'], "Đã đặt": l['final_qty'],
              "Đã nhận": float(l['received_qty']) if pd.notna(l['received_qty']) else 0, "Nhận lần này": 0.0}
             for l in po['lines']]
-    st.caption("Nhập lượng nhận trong lần giao này. Dòng để 0 sẽ tiếp tục chờ giao.")
+    for row in rows:
+        row["Còn phải nhận"] = max(0.0, row["Đã đặt"] - row["Đã nhận"])
+    st.subheader("Tiến độ nhận hàng")
+    open_lines = sum(row["Còn phải nhận"] > 0 for row in rows)
+    a, b = st.columns(2)
+    a.metric("Dòng đã nhận đủ", f"{len(rows) - open_lines} / {len(rows)}")
+    b.metric("Dòng còn chờ", open_lines)
+    st.caption("Chỉ nhập số lượng thực nhận trong đợt này, theo đơn vị của từng mặt hàng. "
+               "Dòng để 0 không thay đổi; phần còn thiếu tiếp tục chờ giao.")
     with st.form(f"receive:{po_id}:{po['version']}"):
         edited = st.data_editor(pd.DataFrame(rows), hide_index=True, use_container_width=True,
-                               disabled=["SKU", "Tên hàng", "Đơn vị", "Đã đặt", "Đã nhận"],
+                               disabled=["SKU", "Tên hàng", "Đơn vị", "Đã đặt", "Đã nhận", "Còn phải nhận"],
+                               column_order=["SKU", "Tên hàng", "Đơn vị", "Đã đặt", "Đã nhận", "Còn phải nhận", "Nhận lần này"],
                                column_config={"Nhận lần này": st.column_config.NumberColumn(min_value=0)})
         if st.form_submit_button("Xác nhận nhập kho"):
             token = st.session_state.setdefault(f"receipt:{po_id}:{po['version']}", "RC-" + uuid.uuid4().hex)
@@ -482,52 +625,104 @@ def _csv(name):
 
 def page_eval():
     st.header("Đánh giá hệ thống")
-    if not RESULTS_DIR.exists():
-        st.info(f"Chưa có kết quả trong {RESULTS_DIR}. Chạy thực nghiệm trên Kaggle rồi tải về.")
+    st.caption("Các bảng dưới đây đọc từ bộ kết quả thực nghiệm, không phải số liệu vận hành trực tiếp. "
+               "Chỉ so sánh kết quả có cùng tập dữ liệu, thời kỳ và điều kiện chạy.")
+    st.text(f"Thư mục kết quả: {RESULTS_DIR.name or RESULTS_DIR}")
+    forecast_files = [("backtest_overall.csv", "Tất cả SKU"), ("backtest_by_abc.csv", "Theo nhóm ABC"),
+                      ("backtest_by_class.csv", "Theo kiểu nhu cầu"),
+                      ("backtest_tet_season.csv", "Mùa Tết · giai đoạn chọn mô hình, không độc lập")]
+    agent_groups = [("eval_metrics_", "Chỉ số tổng hợp"), ("eval_by_category_", "Theo nhóm nhiệm vụ"),
+                    ("eval_episodes_", "Chi tiết từng nhiệm vụ")]
+    agent_files = [(p, prefix, label) for prefix, label in agent_groups
+                   for p in sorted(RESULTS_DIR.glob(prefix + "*.csv"))]
+    scenario_files = sorted(RESULTS_DIR.glob("agent_scenarios_*.csv"))
+    images = sorted(RESULTS_DIR.glob("*.png"))
+    has_forecast = any((RESULTS_DIR / name).is_file() for name, _ in forecast_files)
+    has_sim = (RESULTS_DIR / "simulation_results.csv").is_file()
+    if not any((has_forecast, has_sim, agent_files, scenario_files, images)):
+        st.info("Chưa có kết quả để hiển thị. Trỏ RESULTS_DIR đến thư mục chứa các tệp của lần chạy "
+                "(ví dụ backtest_overall.csv hoặc simulation_results.csv), rồi khởi động lại dashboard. "
+                "Cách tạo và đối chiếu bộ kết quả: docs/REPRODUCIBILITY.md.")
         return
+
     t1, t2, t3, t4 = st.tabs(["Dự báo", "Mô phỏng tồn kho", "Metric agent", "Kịch bản agent"])
     with t1:
-        ov = _csv("backtest_overall.csv")
-        if ov is not None:
-            ov = ov.sort_values("wape")
-            st.altair_chart(alt.Chart(ov).mark_bar().encode(x=alt.X("wape:Q", title="WAPE"),
-                                                            y=alt.Y("model:N", sort="x", title=""),
-                                                            color=alt.condition(alt.datum.model == "selected_per_class",
-                                                                                alt.value("#e45756"),
-                                                                                alt.value("#4c78a8"))),
-                            use_container_width=True)
-            st.dataframe(ov.round(3), hide_index=True)
-        for n, t in [("backtest_by_abc.csv", "Theo ABC"), ("backtest_by_class.csv", "Theo kiểu nhu cầu"),
-                     ("backtest_tet_season.csv", "Mùa Tết (giai đoạn chọn mô hình, không độc lập)")]:
-            d = _csv(n)
-            if d is not None:
-                st.write(f"**{t}**")
-                st.dataframe(d.round(3), hide_index=True)
+        st.subheader("Sai số dự báo")
+        st.caption("WAPE = tổng sai số tuyệt đối / tổng nhu cầu thực; thấp hơn là tốt hơn. "
+                   "Biểu đồ hiển thị %, bảng giữ nguyên tỷ số trong tệp (0,25 tương ứng 25%).")
+        if not has_forecast:
+            st.info("Bộ kết quả này chưa có bảng backtest.")
+        for name, title in forecast_files:
+            frame = _csv(name)
+            if frame is None:
+                continue
+            st.write(f"**{title}**")
+            st.caption(f"Nguồn: {name}")
+            if name == "backtest_overall.csv" and {"wape", "model"}.issubset(frame):
+                frame = frame.sort_values("wape")
+                st.altair_chart(alt.Chart(frame).mark_bar().encode(
+                    x=alt.X("wape:Q", title="WAPE", axis=alt.Axis(format=".0%")),
+                    y=alt.Y("model:N", sort="x", title="Mô hình"),
+                    color=alt.condition(alt.datum.model == "selected_per_class",
+                                        alt.value("#247a75"), alt.value("#77869c")),
+                    tooltip=[alt.Tooltip("model:N", title="Mô hình"), alt.Tooltip("wape:Q", title="WAPE", format=".1%")]),
+                    use_container_width=True)
+            st.dataframe(frame.round(3), hide_index=True, use_container_width=True)
     with t2:
+        st.subheader("Kết quả theo chính sách đặt hàng")
         sim = _csv("simulation_results.csv")
-        if sim is not None:
+        if sim is None:
+            st.info("Chưa có simulation_results.csv trong bộ kết quả này.")
+        else:
+            st.caption("Nguồn: simulation_results.csv. Lọc cùng mức ngân sách trước khi so sánh chính sách. "
+                       "Bảng giữ nguyên đơn vị gốc của tệp.")
+            if "weekly_budget" in sim and not sim.empty:
+                choices = sorted(sim["weekly_budget"].dropna().unique())
+                if choices:
+                    budget = st.selectbox("Ngân sách mô phỏng mỗi tuần", choices,
+                                          format_func=lambda n: fmt_vnd(n) if n else "Không giới hạn")
+                    sim = sim[sim["weekly_budget"] == budget]
+            rates = {"fill_rate": "Nhu cầu được đáp ứng", "stockout_rate": "Ngày–SKU thiếu hàng khi có nhu cầu"}
+            if {"policy", *rates}.issubset(sim):
+                rates_long = sim.melt(id_vars="policy", value_vars=list(rates), var_name="metric", value_name="value")
+                rates_long["metric"] = rates_long["metric"].map(rates)
+                st.altair_chart(alt.Chart(rates_long).mark_point(filled=True, size=100).encode(
+                    x=alt.X("value:Q", title="Tỷ lệ", axis=alt.Axis(format=".0%"), scale=alt.Scale(domain=[0, 1])),
+                    y=alt.Y("policy:N", title="Chính sách"),
+                    color=alt.Color("metric:N", title=None, legend=alt.Legend(orient="bottom")),
+                    shape=alt.Shape("metric:N", title=None, legend=alt.Legend(orient="bottom")),
+                    tooltip=[alt.Tooltip("policy:N", title="Chính sách"), alt.Tooltip("metric:N", title="Chỉ số"),
+                             alt.Tooltip("value:Q", title="Tỷ lệ", format=".1%")]), use_container_width=True)
+            if {"policy", "days_of_inventory"}.issubset(sim):
+                st.altair_chart(alt.Chart(sim).mark_bar(color="#247a75").encode(
+                    x=alt.X("days_of_inventory:Q", title="Số ngày tồn kho"),
+                    y=alt.Y("policy:N", title="Chính sách"),
+                    tooltip=[alt.Tooltip("policy:N", title="Chính sách"),
+                             alt.Tooltip("days_of_inventory:Q", title="Số ngày", format=".1f")]), use_container_width=True)
             st.dataframe(sim.round(4), hide_index=True, use_container_width=True)
-            for budget, g in sim.groupby(sim.get("weekly_budget", pd.Series(0.0, index=sim.index))):
-                st.write("**Ngân sách/tuần:** " + (fmt_vnd(budget) if budget else "không giới hạn"))
-                m = g.melt(id_vars="policy", value_vars=["fill_rate", "stockout_rate", "days_of_inventory"])
-                st.altair_chart(alt.Chart(m).mark_bar().encode(x="policy:N", y="value:Q", color="policy:N",
-                                                               column="variable:N"))
     with t3:
-        for name in sorted(RESULTS_DIR.glob("eval_metrics_*.csv")):
-            st.write(f"**{name.stem.replace('eval_metrics_', 'LLM: ')}**")
-            st.dataframe(pd.read_csv(name), hide_index=True, use_container_width=True)
-        for name in sorted(RESULTS_DIR.glob("eval_by_category_*.csv")):
-            st.write(f"**Theo nhóm nhiệm vụ – {name.stem.replace('eval_by_category_', '')}**")
-            st.dataframe(pd.read_csv(name).round(3), hide_index=True, use_container_width=True)
-        for name in sorted(RESULTS_DIR.glob("eval_episodes_*.csv")):
-            with st.expander(f"Chi tiết từng nhiệm vụ – {name.stem.replace('eval_episodes_', '')}"):
+        st.subheader("Đánh giá nhiệm vụ của agent")
+        st.caption("Các tệp có hậu tố offline dùng bộ giả lập theo luật, không đo chất lượng LLM thật. "
+                   "Tỷ lệ trong bảng là số từ 0 đến 1; độ trễ có hậu tố _s tính bằng giây.")
+        if not agent_files:
+            st.info("Chưa có tệp chỉ số, nhóm nhiệm vụ hoặc lượt đánh giá của agent.")
+        for name, prefix, label in agent_files:
+            mode = name.stem[len(prefix):]
+            with st.expander(f"{label} · {mode}", expanded=(prefix == "eval_metrics_")):
+                st.caption(f"Nguồn: {name.name}")
                 st.dataframe(pd.read_csv(name), hide_index=True, use_container_width=True)
     with t4:
-        for name in sorted(RESULTS_DIR.glob("agent_scenarios_*.csv")):
-            st.write(f"**{name.stem}**")
-            st.dataframe(pd.read_csv(name), hide_index=True, use_container_width=True)
-    for img in sorted(RESULTS_DIR.glob("*.png")):
-        st.image(str(img), caption=img.name)
+        st.subheader("Kiểm tra theo kịch bản")
+        st.caption("Mỗi dòng là một kịch bản của bộ đánh giá; kết quả trong bộ test không đảm bảo cho mọi tình huống.")
+        if not scenario_files:
+            st.info("Chưa có tệp agent_scenarios_*.csv trong bộ kết quả này.")
+        for path in scenario_files:
+            st.caption(f"Nguồn: {path.name}")
+            st.dataframe(pd.read_csv(path), hide_index=True, use_container_width=True)
+    if images:
+        with st.expander("Biểu đồ xuất từ lần chạy"):
+            for img in images:
+                st.image(str(img), caption=img.name)
 
 
 # ============================================================================ 7. chat thử
