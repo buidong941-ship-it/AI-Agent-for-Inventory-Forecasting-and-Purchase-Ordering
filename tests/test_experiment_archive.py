@@ -159,3 +159,30 @@ def test_basic_scenario_coverage_traces_to_saved_tools_and_report(archive):
     citation = f"Đạt **{scenarios['passed'].sum()}/{len(scenarios)}** kịch bản"
     report = (archive / "REPORT.md").read_text(encoding="utf-8")
     assert citation in report
+
+
+def test_simulation_comparisons_use_same_demand_and_respect_budget(archive):
+    rows = pd.read_csv(archive / "simulation_results.csv")
+    assert not rows.duplicated(["budget_case", "policy"]).any(), "Duplicate policy for same budget case"
+    assert {"naive_last_week", "RS_best_sau"} <= set(rows["policy"])
+    assert rows["budget_case"].nunique() > 1
+    for case, group in rows.groupby("budget_case"):
+        assert set(group["policy"]) == set(rows["policy"]), f"Incomplete policy comparison: {case}"
+        assert group["weekly_budget"].nunique() == 1, f"Mixed budgets in {case}"
+
+    for column in ["fill_rate", "fill_rate_A", "stockout_rate", "stockout_rate_A",
+                   "stockout_rate_B", "stockout_rate_C", "blocked_share_of_stockouts"]:
+        assert rows[column].between(0, 1).all(), f"{column} must be a fraction"
+    assert rows["avg_weekly_purchase"].ge(0).all()
+    assert (rows["avg_weekly_purchase"] <= rows["max_weekly_purchase"]).all()
+    capped = rows.loc[rows["weekly_budget"] > 0]  # Zero budget is the unlimited sentinel.
+    assert not capped.empty
+    assert (capped["max_weekly_purchase"] <= capped["weekly_budget"]).all()
+
+    # fill_rate = served / demand; any scenario with lost units reveals the
+    # common demand denominator. Verify all policies/budgets against it.
+    loss = rows.loc[rows["lost_units"] > 0]
+    assert not loss.empty and (loss["fill_rate"] < 1).all()
+    demand = loss.iloc[0]["lost_units"] / (1 - loss.iloc[0]["fill_rate"])
+    expected_fill = 1 - rows["lost_units"] / demand
+    assert rows["fill_rate"].tolist() == pytest.approx(expected_fill.tolist(), abs=1e-12, rel=0)
