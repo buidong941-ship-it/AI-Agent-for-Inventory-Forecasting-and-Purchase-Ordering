@@ -1,65 +1,129 @@
-/* Scoped to operational views; does not retheme navigation or Streamlit overlays. */
+/* Data-first purchase workbench. Native controls and tables stay operable on Streamlit 1.35+. */
+[data-testid="stVerticalBlock"]:has(> .element-container .inv-grid-anchor[data-grid="workbench-page"]) {
+  gap: .72rem;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-order-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) repeat(2, minmax(0, 1fr));
+  gap: .55rem 1.2rem;
+  border-block: 1px solid var(--inv-rule, #d8dbdf);
+  padding: .62rem 0;
+  margin: 0;
+}
+.inventory-order-meta dt {
+  font-size: .76rem;
+  opacity: .78;
+}
+.inventory-order-meta dd {
+  margin: .15rem 0 0;
+  font-weight: 620;
+  font-size: .92rem;
+  overflow-wrap: anywhere;
+}
 .inventory-flow {
   list-style: none;
-  margin: .25rem 0 .75rem;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: .45rem;
+  padding: 0 !important;
+  margin: .1rem 0 .35rem !important;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .24rem 1.05rem;
+  font-size: .84rem;
+  line-height: 1.6;
 }
 .inventory-flow li {
-  min-width: 0;
-  padding: .62rem .7rem;
-  display: flex;
-  align-items: baseline;
-  gap: .43rem;
-  border-radius: .65rem;
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  overflow-wrap: anywhere;
-  line-height: 1.25;
+  padding: .12rem 0;
+  white-space: nowrap;
+  opacity: .78;
 }
 .inventory-flow li[aria-current] {
   font-weight: 700;
-  border-color: #287db2;
-  background: color-mix(in srgb, #2885b0 14%, transparent);
+  opacity: 1;
+  border-bottom: 2px solid #5280a8;
 }
-.inventory-flow li[data-complete] {
-  background: color-mix(in srgb, #19a5a3 10%, transparent);
+.inventory-flow li:not(:last-child)::after {
+  content: "›";
+  margin-inline-start: 1.05rem;
+  opacity: .58;
+  font-weight: 400;
 }
-.inventory-pane-label {
-  font-size: .75rem;
-  font-weight: 700;
-  letter-spacing: .09em;
-  text-transform: uppercase;
-  margin-bottom: .4rem;
-}
-.inventory-pane-label::before {
-  content: "";
-  display: inline-block;
-  vertical-align: .07em;
-  height: .52rem;
-  width: .52rem;
-  margin-right: .5rem;
-  border-radius: 50%;
-  background: #19a5a3;
-}
-.inventory-pane-label[data-mode="archive"]::before {
-  background: #c88436;
-  border-radius: .15rem;
-}
-:is(.element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stHorizontalBlock"],
-    .element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) [data-testid="stMetricValue"] {
+.inventory-flow-mark {
+  margin-inline-end: .25rem;
   font-variant-numeric: tabular-nums;
-  font-size: clamp(1.2rem, 2.45vw, 2rem);
+}
+.inventory-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:is(.element-container:has(.inv-grid-anchor[data-grid="workbench-toolbar"]) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor[data-grid="workbench-toolbar"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) {
+  align-items: end;
+}
+:is(.element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) {
+  padding-block: .58rem;
+  border-block: 1px solid var(--inv-rule, #d8dbdf);
+}
+:is(.element-container:has(.inv-grid-anchor:is([data-grid="workbench-summary"], [data-grid="workbench-chart"])) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor:is([data-grid="workbench-summary"], [data-grid="workbench-chart"])) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) [data-testid="stMetric"] {
+  border: 0;
+  border-radius: 0;
+  padding: .18rem 0;
+  min-width: 0;
+  background: none;
+}
+:is(.element-container:has(.inv-grid-anchor:is([data-grid="workbench-summary"], [data-grid="workbench-chart"])) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor:is([data-grid="workbench-summary"], [data-grid="workbench-chart"])) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) [data-testid="stMetricValue"] {
+  font-size: clamp(1.1rem, 2.2vw, 1.45rem);
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+}
+:is(.element-container:has(.inv-grid-anchor[data-grid="workbench-chart"]) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor[data-grid="workbench-chart"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) > :is([data-testid="stColumn"], [data-testid="column"]):last-child {
+  border-inline-start: 1px solid var(--inv-rule, #d8dbdf);
+  padding-inline-start: 1.15rem;
 }
 @media (max-width: 640px) {
-  .inventory-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stHorizontalBlock"],
-    .element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) {
+  .inventory-order-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-flow { gap: .25rem .7rem; }
+  .inventory-flow li:not(:last-child)::after { margin-inline-start: .7rem; }
+  :is(.element-container:has(.inv-grid-anchor:is([data-grid="workbench-chart"], [data-grid="workbench-toolbar"])) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor:is([data-grid="workbench-chart"], [data-grid="workbench-toolbar"])) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: .35rem;
+    gap: .42rem;
   }
-  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stHorizontalBlock"],
-    .element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) > :is([data-testid="stColumn"], [data-testid="column"]) { width: 100% !important; }
+  :is(.element-container:has(.inv-grid-anchor:is([data-grid="workbench-chart"], [data-grid="workbench-toolbar"])) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor:is([data-grid="workbench-chart"], [data-grid="workbench-toolbar"])) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) > :is([data-testid="stColumn"], [data-testid="column"]) { width: 100% !important; }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+    gap: .35rem .7rem;
+  }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) > :is([data-testid="stColumn"], [data-testid="column"]) { width: auto !important; min-width: 0; }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) [data-testid="stMetricLabel"] {
+    min-height: 2.6em;
+    align-items: start;
+  }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor[data-grid="workbench-summary"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) [data-testid="stMetricLabel"] :is(div, p, span) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench-chart"]) + [data-testid="stHorizontalBlock"],
+      .element-container:has(.inv-grid-anchor[data-grid="workbench-chart"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) > :is([data-testid="stColumn"], [data-testid="column"]):last-child {
+    border-inline-start: 0;
+    border-top: 1px solid var(--inv-rule, #d8dbdf);
+    padding: .55rem 0 0;
+  }
 }

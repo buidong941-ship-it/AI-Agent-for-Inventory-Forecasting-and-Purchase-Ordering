@@ -34,7 +34,7 @@ from src.service import GuardrailError, InventoryService, fmt_vnd, proposal_text
 from src.auth import authenticate, demo_identity, session_valid, allow_attempt  # noqa: E402
 
 from dashboard.presentation import (  # noqa: E402
-    apply_style, banner, group_navigation, layout_anchor, login_intro, priority_summary,
+    apply_style, banner, group_navigation, layout_anchor, priority_summary, signin_header,
     search_key, session_label, stock_distribution, store_label, workspace_context,
 )
 
@@ -64,12 +64,8 @@ def svc() -> InventoryService:
 
 identity = demo_identity() or session_valid(st.session_state.get("login", {}))
 if identity is None:
-    identity_intro, login_panel = st.columns([.95, 1.05], gap="large")
-    with identity_intro:
-        login_intro()
-    with login_panel:
-        banner("Trợ lý tồn kho", "Đăng nhập cửa hàng",
-               "Đăng nhập bằng tài khoản nội bộ để mở các màn hình theo vai trò của bạn.")
+    with st.container():
+        signin_header()
         with st.form("inventory_signin_form", clear_on_submit=True):
             username = st.text_input("Tài khoản")
             password = st.text_input("Mật khẩu", type="password")
@@ -132,8 +128,7 @@ def _focus_stock_risk() -> None:
 
 # ============================================================================ 1. tổng quan tồn kho
 def page_inventory():
-    banner("Trung tâm vận hành", "Tổng quan tồn kho",
-           "Theo dõi nguy cơ hết hàng, kiểm tra đơn mua và tra cứu nhanh theo mã SKU.")
+    banner("Tổng quan tồn kho", "Theo dõi hàng sắp hết và các đơn mua đang chờ xử lý.")
     inv = pd.DataFrame(S.inventory_status())
     if inv.empty:
         if identity.can("config"):
@@ -162,25 +157,28 @@ def page_inventory():
     totals = inv["trạng thái"].value_counts()
     counts = [int(totals.get(label, 0)) for label in labels]
     pending_orders = len(S.list_pos("pending_approval"))
-    st.subheader("Ưu tiên xử lý")
-    risk, orders, forecast = st.columns(3)
-    with risk:
-        with st.container(border=True):
-            priority_summary("risk", "Nguy cơ hết hàng", "Mức đủ bán ngắn hơn thời gian chờ giao.",
-                             counts[0], "SKU sắp hết")
-            st.button("Lọc hàng sắp hết", on_click=_focus_stock_risk, key="stock_focus_risk",
+    with st.container():
+        st.subheader("Ưu tiên xử lý")
+        layout_anchor("queue")
+        details, action = st.columns([3.4, 1.3], gap="small")
+        with details:
+            priority_summary("Nguy cơ hết hàng", "Mức đủ bán ngắn hơn thời gian chờ giao.",
+                             counts[0], "SKU sắp hết", alert=counts[0] > 0)
+        action.button("Lọc hàng sắp hết", on_click=_focus_stock_risk, key="stock_focus_risk",
                       disabled=counts[0] == 0, type="primary", use_container_width=True)
-    with orders:
-        with st.container(border=True):
-            priority_summary("orders", "Đơn mua chờ xử lý", "Đối chiếu các đề xuất trước khi gửi nhà cung cấp.",
+        layout_anchor("queue")
+        details, action = st.columns([3.4, 1.3], gap="small")
+        with details:
+            priority_summary("Đơn mua chờ xử lý", "Đối chiếu đề xuất trước khi gửi nhà cung cấp.",
                              pending_orders, "đơn chờ duyệt")
-            st.button("Mở danh sách đơn đặt hàng", on_click=_open_screen,
+        action.button("Mở danh sách đơn đặt hàng", on_click=_open_screen,
                       args=("Đơn đặt hàng",), key="stock_open_orders", use_container_width=True)
-    with forecast:
-        with st.container(border=True):
-            priority_summary("forecast", "Kế hoạch bổ sung", "Đối chiếu nhu cầu đã hiệu chỉnh và dự báo đã lưu.",
+        layout_anchor("queue")
+        details, action = st.columns([3.4, 1.3], gap="small")
+        with details:
+            priority_summary("Kế hoạch bổ sung", "Xem lịch sử nhu cầu và dự báo đã lưu.",
                              review, "ngày mỗi chu kỳ đặt")
-            st.button("Xem dự báo nhu cầu", on_click=_open_screen,
+        action.button("Xem dự báo nhu cầu", on_click=_open_screen,
                       args=("Dự báo",), key="stock_open_forecast", use_container_width=True)
 
     with st.container():
@@ -196,6 +194,7 @@ def page_inventory():
     with st.container(border=True):
         st.subheader("Tra cứu mặt hàng")
         st.caption("Bộ lọc chỉ áp dụng cho danh sách bên dưới. Các chỉ số phía trên luôn tính cho toàn cửa hàng.")
+        layout_anchor("lookup")
         f0, f1, f2 = st.columns([1.4, 1, 1])
         query = f0.text_input("Tìm mã hoặc tên hàng", key="stock_query", placeholder="Nhập mã SKU hoặc tên hàng…")
         cats = f1.multiselect("Nhóm hàng", sorted(inv["category"].dropna().unique()),
@@ -253,6 +252,21 @@ def backtest_long(path: str) -> pd.DataFrame | None:
 def _workbench_style():
     css = Path(__file__).with_name("workbench.css").read_text(encoding="utf-8")
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+    layout_anchor("workbench-page")
+
+
+def _order_metadata(po, supplier):
+    from html import escape
+
+    due = po["expected_delivery"]
+    fields = (
+        ("Mã đơn", po["po_id"]),
+        ("Nhà cung cấp", supplier),
+        ("Giá trị đơn", fmt_vnd(po["total_amount"])),
+        ("Dự kiến giao", due if pd.notna(due) and due else "Chưa xác định"),
+    )
+    items = "".join(f"<div><dt>{label}</dt><dd>{escape(str(value))}</dd></div>" for label, value in fields)
+    st.markdown(f'<dl class="inventory-order-meta">{items}</dl>', unsafe_allow_html=True)
 
 
 def _order_flow(status):
@@ -275,17 +289,18 @@ def _order_flow(status):
             label = "Chờ nhận đủ"
         attr = ' aria-current="step"' if i == current else ""
         attr += " data-complete" if completed else ""
-        display = f"✓ {label}" if completed else f"{i + 1:02d} {label}"
-        items.append(f"<li{attr}>{display}</li>")
-    st.caption("Luồng xử lý đơn")
-    st.markdown('<ol class="inventory-flow" aria-label="Luồng xử lý đơn">' + "".join(items) + "</ol>",
+        marker = "✓" if completed else f"{i + 1:02d}"
+        name = f'<span class="inventory-flow-mark" aria-hidden="true">{marker}</span> {label}'
+        if completed:
+            name += '<span class="inventory-sr-only"> (Hoàn tất)</span>'
+        items.append(f"<li{attr}>{name}</li>")
+    st.markdown('<ol class="inventory-flow" role="list" aria-label="Luồng xử lý đơn">' + "".join(items) + "</ol>",
                 unsafe_allow_html=True)
 
 
 def page_forecast():
     _workbench_style()
     st.header("Dự báo nhu cầu")
-    st.caption("Chọn SKU, đọc tín hiệu nhu cầu và xem khoảng dao động trước khi quyết định bổ sung hàng.")
     prods = S.products()
     if prods.empty:
         st.info("Chưa có mặt hàng. Người quản lý có thể nhập danh mục ở màn hình Dữ liệu.")
@@ -299,11 +314,10 @@ def page_forecast():
     hist = Y[sku].iloc[-52:].rename("value").rename_axis("week").reset_index()
     fc = S.forecasts()
     f = fc[fc["sku_id"] == sku].sort_values("horizon").copy()
-    with st.container(border=True):
-        st.markdown('<div class="inventory-pane-label">Dữ liệu cửa hàng</div>', unsafe_allow_html=True)
+    with st.container():
         st.subheader("Nhu cầu theo tuần")
         unit = unit if pd.notna(unit) and unit else "đơn vị"
-        st.caption(f"Dữ liệu đến {S.as_of} · Đơn vị: {unit}/tuần")
+        st.caption(f"Dữ liệu cửa hàng đến {S.as_of:%d/%m/%Y} · {unit}/tuần")
         if f.empty:
             message = "Chưa có dự báo đã lưu cho mặt hàng này. Biểu đồ chỉ hiển thị lịch sử nếu có."
             if identity.can("run"):
@@ -311,12 +325,12 @@ def page_forecast():
             st.info(message)
         chart_slot = st
         if not f.empty:
-            layout_anchor("workbench")
-            chart_slot, signals = st.columns([2.8, 1.25])
+            layout_anchor("workbench-chart")
+            chart_slot, signals = st.columns([3.2, 1.15])
             with signals:
                 first = f.iloc[0]
-                st.write("**Kỳ dự báo đầu tiên**")
-                st.caption(f"Tuần bắt đầu {first['period_start']} · Mô hình: {first['model_name']}")
+                st.write("**Kỳ đầu tiên**")
+                st.caption(f"{pd.Timestamp(first['period_start']):%d/%m/%Y} · {first['model_name']}")
                 st.metric("Dự báo kỳ đầu", f"{first['yhat']:.1f}")
                 st.metric("Khoảng 10–90%", f"{first['yhat_lower']:.1f} – {first['yhat_upper']:.1f}")
                 st.metric("Số tuần dự báo", len(f))
@@ -325,15 +339,16 @@ def page_forecast():
         y_title = f"Nhu cầu ({unit}/tuần)"
         y = alt.Y("value:Q", title=y_title, scale=alt.Scale(zero=True))
         t_week = alt.Tooltip("week:T", title="Tuần bắt đầu", format="%d/%m/%Y")
-        history = alt.Chart(hist).mark_line(color="#275db4", strokeWidth=2.75, point={"size": 27, "filled": True, "color": "#275db4"}).encode(
+        history = alt.Chart(hist).mark_line(color="#576572", strokeWidth=1.75,
+                                            point={"size": 14, "filled": True, "color": "#576572"}).encode(
             x=x, y=y, tooltip=[t_week, alt.Tooltip("value:Q", title=f"Lịch sử ({unit})", format=".1f")])
         layers = [history]
         if not f.empty:
             f["week"] = pd.to_datetime(f["period_start"])
-            band = alt.Chart(f).mark_area(opacity=0.20, color="#cf8733").encode(
+            band = alt.Chart(f).mark_area(opacity=0.16, color="#3985bd").encode(
                 x=x, y=alt.Y("yhat_lower:Q", title=y_title), y2="yhat_upper:Q")
-            line = alt.Chart(f).mark_line(color="#ad6c22", strokeWidth=3, strokeDash=[7, 4],
-                                          point={"size": 34, "filled": True, "color": "#ad6c22"}).encode(
+            line = alt.Chart(f).mark_line(color="#2b6aa6", strokeWidth=2, strokeDash=[6, 3],
+                                          point={"size": 22, "filled": True, "color": "#2b6aa6"}).encode(
                 x=x, y=alt.Y("yhat:Q", title=y_title),
                 tooltip=[t_week, alt.Tooltip("yhat:Q", title=f"Dự báo ({unit})", format=".1f"),
                          alt.Tooltip("yhat_lower:Q", title="Cận dưới", format=".1f"),
@@ -343,9 +358,9 @@ def page_forecast():
             height=280, description="Nhu cầu theo tuần. Lịch sử là đường liền, dự báo là đường đứt."
         ).interactive()
         chart_slot.altair_chart(chart, use_container_width=True)
-        legend = "Đường liền: lịch sử tối đa 52 tuần, có hiệu chỉnh khi hết hàng."
+        legend = "Đường liền: lịch sử tối đa 52 tuần, hiệu chỉnh khi hết hàng."
         if not f.empty:
-            legend += " Đường đứt: dự báo điểm. Vùng tô: khoảng 10–90%, không phải lượng cần mua."
+            legend += " Đường đứt: dự báo. Vùng tô: khoảng 10–90%, không phải lượng cần mua."
         chart_slot.caption(legend)
     if not f.empty:
         st.subheader("Bảng dự báo theo tuần")
@@ -359,7 +374,6 @@ def page_forecast():
     if bt is not None:
         b = bt[bt["sku_id"] == sku]
         with st.expander("Backtest trong bộ kết quả thực nghiệm"):
-            st.markdown('<div class="inventory-pane-label" data-mode="archive">Tệp thực nghiệm</div>', unsafe_allow_html=True)
             st.caption("Nguồn: backtest_long.csv.gz. Biểu đồ riêng theo SKU trong tệp, không ghép với dữ liệu "
                        "cửa hàng. Các mốc có thể thuộc cả giai đoạn chọn mô hình và giai đoạn đánh giá.")
             models = sorted(b["model"].unique())
@@ -391,10 +405,13 @@ def page_orders():
     _workbench_style()
     st.header("Đơn đặt hàng")
     pos = S.list_pos()
-    st.caption("Kiểm tra đề xuất theo nhà cung cấp, đối chiếu lý do mua rồi mới duyệt và gửi đơn.")
-    with st.container(border=True):
-        st.subheader("Hàng đợi bổ sung")
-        st.caption("Ba nhóm dưới đây tính trên toàn cửa hàng. Bộ lọc chỉ áp dụng cho danh sách đơn.")
+    st.subheader("Danh sách đơn")
+    layout_anchor("workbench-toolbar")
+    filters, action = st.columns([2.5, 1.2])
+    with filters:
+        statuses = st.multiselect("Trạng thái", list(STATUS_VI), default=["pending_approval", "approved", "draft"],
+                                  format_func=STATUS_VI.get, placeholder="Tất cả trạng thái")
+    with action:
         if st.button("▶ Chạy quy trình đặt hàng tuần ngay", disabled=not identity.can("run"),
                      help="Lập dự báo và đề xuất để duyệt; chưa gửi đơn mua cho nhà cung cấp."):
             from src.workflows import run_weekly
@@ -407,14 +424,11 @@ def page_orders():
                     return
             st.success(out["message"])
             pos = S.list_pos()
-        layout_anchor("workbench")
-        a, b, c = st.columns(3)
-        a.metric("Đơn chờ duyệt", int((pos["status"] == "pending_approval").sum()))
-        b.metric("Đã duyệt, chưa gửi", int((pos["status"] == "approved").sum()))
-        c.metric("Đã gửi, chờ nhận đủ", int((pos["status"] == "sent").sum()))
-    st.subheader("Danh sách đơn")
-    statuses = st.multiselect("Trạng thái", list(STATUS_VI), default=["pending_approval", "approved", "draft"],
-                              format_func=STATUS_VI.get, placeholder="Không lọc theo trạng thái")
+    layout_anchor("workbench-summary")
+    a, b, c = st.columns(3)
+    a.metric("Đơn chờ duyệt", int((pos["status"] == "pending_approval").sum()))
+    b.metric("Đã duyệt, chưa gửi", int((pos["status"] == "approved").sum()))
+    c.metric("Đã gửi, chờ nhận đủ", int((pos["status"] == "sent").sum()))
     view = pos[pos["status"].isin(statuses)] if statuses else pos
     sup = S.suppliers().set_index("supplier_id")["name"]
     if view.empty:
@@ -423,7 +437,7 @@ def page_orders():
         else:
             st.info("Không có đơn khớp bộ lọc. Xóa lựa chọn Trạng thái để xem tất cả các đơn.")
     else:
-        st.caption(f"Đang hiển thị {len(view)}/{len(pos)} đơn.")
+        st.caption(f"{len(view)}/{len(pos)} đơn · Số liệu phía trên tính trên toàn danh sách.")
         show = view.assign(ncc=view["supplier_id"].map(sup).fillna(view["supplier_id"]),
                            state=view["status"].map(STATUS_VI).fillna(view["status"]),
                            amount=view["total_amount"].map(fmt_vnd))
@@ -447,16 +461,9 @@ def page_orders():
         return
     po_id = st.selectbox("Xem chi tiết đơn", view["po_id"])
     po = S.get_po(po_id)
-    with st.container(border=True):
-        st.subheader("Chi tiết đơn")
-        st.text(f"{po_id}  ·  {sup.get(po['supplier_id'], po['supplier_id'])}")
-        _order_flow(po["status"])
-        layout_anchor("workbench")
-        a, b, c = st.columns(3)
-        a.metric("Trạng thái đơn", STATUS_VI.get(po["status"], po["status"]))
-        b.metric("Giá trị đơn", fmt_vnd(po["total_amount"]))
-        due = po["expected_delivery"]
-        c.metric("Dự kiến giao", due if pd.notna(due) and due else "Chưa xác định")
+    st.subheader("Chi tiết đơn")
+    _order_metadata(po, sup.get(po["supplier_id"], po["supplier_id"]))
+    _order_flow(po["status"])
     rows = []
     details = []
     flags_vi = {"below_moq": "Nhu cầu thấp so với mức mua tối thiểu", "shelf_life_cap": "Giới hạn hạn dùng",
@@ -477,7 +484,7 @@ def page_orders():
                         "Mức mua tối thiểu": r.get("moq")})
     st.subheader("Dòng hàng cần kiểm tra")
     flagged = sum(bool(row["Lưu ý"]) for row in rows)
-    st.caption(f"{len(rows)} dòng · {flagged} dòng có lưu ý. Đối chiếu cột Đề xuất và Số lượng chốt trước khi duyệt.")
+    st.caption(f"{len(rows)} dòng · {flagged} cần lưu ý")
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True,
                  column_config={"Tên hàng": st.column_config.TextColumn(width="medium"),
                                 "Số lượng chốt": st.column_config.NumberColumn(),
@@ -552,7 +559,6 @@ def page_orders():
 def page_receipts():
     _workbench_style()
     st.header("Nhận hàng")
-    st.caption("Đối chiếu lượng đã đặt và lượng đã nhận trước khi ghi nhận một đợt giao.")
     orders = S.list_pos("sent")
     if orders.empty:
         st.info("Không có đơn đã gửi đang chờ nhận. Đơn chỉ mới duyệt hoặc xuất file chưa xuất hiện ở đây.")
@@ -564,21 +570,19 @@ def page_receipts():
             for l in po['lines']]
     for row in rows:
         row["Còn phải nhận"] = max(0.0, row["Đã đặt"] - row["Đã nhận"])
-    with st.container(border=True):
-        st.subheader("Tiến độ nhận hàng")
-        st.text(f"Mã đơn: {po_id}")
-        due = po["expected_delivery"]
-        st.caption(f"Ngày dự kiến giao: {due}" if pd.notna(due) and due else "Chưa có ngày giao dự kiến.")
-        open_lines = sum(row["Còn phải nhận"] > 0 for row in rows)
-        delivered_lines = len(rows) - open_lines
-        a, b = st.columns(2)
-        a.metric("Dòng đã nhận đủ", f"{delivered_lines} / {len(rows)}")
-        b.metric("Dòng còn chờ", open_lines)
-        if rows:
-            st.progress(delivered_lines / len(rows), text="Tiến độ theo số dòng, không cộng chung các đơn vị.")
+    st.subheader("Tiến độ nhận hàng")
+    due = po["expected_delivery"]
+    st.caption(f"Ngày dự kiến giao: {due}" if pd.notna(due) and due else "Chưa có ngày giao dự kiến.")
+    open_lines = sum(row["Còn phải nhận"] > 0 for row in rows)
+    delivered_lines = len(rows) - open_lines
+    layout_anchor("workbench-summary")
+    a, b = st.columns(2)
+    a.metric("Dòng đã nhận đủ", f"{delivered_lines} / {len(rows)}")
+    b.metric("Dòng còn chờ", open_lines)
+    if rows:
+        st.progress(delivered_lines / len(rows), text="Tiến độ tính theo số dòng hàng.")
     st.subheader("Phiếu nhận theo đợt")
-    st.caption("Chỉ nhập số lượng thực nhận trong đợt này, theo đơn vị của từng mặt hàng. "
-               "Dòng để 0 không thay đổi; phần còn thiếu tiếp tục chờ giao.")
+    st.caption("Nhập số lượng thực nhận theo đơn vị của từng mặt hàng. Để 0 nếu dòng đó không nhận trong đợt này.")
     with st.form(f"receive:{po_id}:{po['version']}"):
         edited = st.data_editor(pd.DataFrame(rows), hide_index=True, use_container_width=True,
                                disabled=["SKU", "Tên hàng", "Đơn vị", "Đã đặt", "Đã nhận", "Còn phải nhận"],

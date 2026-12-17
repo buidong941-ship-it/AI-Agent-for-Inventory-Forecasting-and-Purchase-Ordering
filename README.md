@@ -8,13 +8,13 @@ Dashboard Streamlit cho người mua hàng, quản lý và thủ kho của một
 
 ### Hai màn hình trong một vòng mua hàng
 
-| 1. Chọn việc cần xử lý | 2. Theo dõi đơn mua qua từng bước |
+| 1. Quét nhanh các việc cần xử lý | 2. Theo dõi đơn mua qua từng bước |
 | --- | --- |
-| [![Tổng quan Inventory Ops: thanh bên phân nhóm, việc ưu tiên và bộ lọc tồn kho](docs/media/inventory-overview.webp)](docs/media/inventory-overview.webp) | [![Chi tiết đơn chờ duyệt: luồng từ lập đơn đến nhận đủ và bảng dòng hàng](docs/media/inventory-purchase-order.webp)](docs/media/inventory-purchase-order.webp) |
+| [![Tổng quan Inventory Ops: thanh bên theo vai trò, danh sách việc ưu tiên theo hàng và bộ lọc tồn kho](docs/media/inventory-overview.webp)](docs/media/inventory-overview.webp) | [![Chi tiết đơn chờ duyệt: luồng từ lập đơn đến nhận đủ và bảng dòng hàng](docs/media/inventory-purchase-order.webp)](docs/media/inventory-purchase-order.webp) |
 
 Bấm từng ảnh để xem kích thước gốc. Ảnh chụp từ dashboard với **30 SKU mô phỏng (seed 42)**, không phải số liệu cửa hàng thật hay bộ 150 SKU trong báo cáo.
 
-Tham khảo cách tách [tồn hiện có và hàng đang về trong Shopify](https://help.shopify.com/en/manual/inventory-and-locations/fundamentals/inventory-states) và cách [lọc đơn theo trạng thái](https://help.shopify.com/en/manual/fulfillment/managing-orders/viewing-orders/filtering-orders). Thanh tiến trình ở đây biểu diễn **đơn mua của cửa hàng gửi nhà cung cấp**, không phải đơn bán cho khách.
+Dashboard dùng phông hệ thống, vạch chia và nút gọn màu than cho thao tác chính. Mục ưu tiên trình bày theo từng hàng, để tình trạng và thao tác tương ứng nằm cạnh nhau. Tham khảo cách tách [tồn hiện có và hàng đang về trong Shopify](https://help.shopify.com/en/manual/inventory-and-locations/fundamentals/inventory-states) và cách [lọc đơn theo trạng thái](https://help.shopify.com/en/manual/fulfillment/managing-orders/viewing-orders/filtering-orders). Thanh tiến trình ở đây biểu diễn **đơn mua của cửa hàng gửi nhà cung cấp**, không phải đơn bán cho khách.
 
 ## 1. Đọc tài liệu nào
 
