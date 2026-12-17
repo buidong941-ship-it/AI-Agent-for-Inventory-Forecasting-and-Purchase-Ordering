@@ -362,7 +362,7 @@ python -m src.cli backup /backup/inventory-YYYYMMDD.db
 python -m src.cli restore /backup/inventory-YYYYMMDD.db /restore/inventory.db
 ```
 
-Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md).
+Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md). Dùng [runbook](docs/RUNBOOK.md) để phân biệt lỗi dịch vụ, dữ liệu cũ hoặc lần gửi chưa rõ và thử khôi phục vào DB mới.
 
 ## 7. Cấu trúc repository
 
