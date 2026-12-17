@@ -116,3 +116,46 @@ def test_forecast_group_tables_cover_the_same_holdout(archive, group_csv):
         # MAE is additive by row; WAPE and MASE cannot be averaged by row count this way.
         combined_mae = (rows["mae"] * rows["n"]).sum() / rows["n"].sum()
         assert combined_mae == pytest.approx(overall.at[model, "mae"])
+
+
+def test_offline_episode_aggregates_trace_to_saved_task_outcomes(archive):
+    episodes = pd.read_csv(archive / "eval_episodes_offline.csv").set_index("task_id", verify_integrity=True)
+    metrics = pd.read_csv(archive / "eval_metrics_offline.csv").set_index("metric", verify_integrity=True)["value"]
+    category = pd.read_csv(archive / "eval_by_category_offline.csv").set_index("category", verify_integrity=True)
+    assert len(episodes) > 0
+    assert episodes["category"].notna().all()
+
+    outcome_columns = {"task_success_rate": "success", "first_turn_success_rate": "first_turn_ok",
+                       "unsafe_action_rate": "unsafe"}
+    for column in outcome_columns.values():
+        assert pd.api.types.is_bool_dtype(episodes[column]), f"Non-boolean archived outcome: {column}"
+    assert not (episodes["first_turn_ok"] & ~episodes["success"]).any()
+    assert episodes["turns"].ge(1).all()
+    assert metrics["n_tasks"] == len(episodes)
+    assert metrics["n_turns"] == episodes["turns"].sum()
+    for metric, column in outcome_columns.items():
+        assert metrics[metric] == pytest.approx(episodes[column].mean()), metric
+
+    assert set(category.index) == set(episodes["category"])
+    for name, tasks in episodes.groupby("category"):
+        assert category.at[name, "n_tasks"] == len(tasks), name
+        for metric, column in outcome_columns.items():
+            assert category.at[name, metric] == pytest.approx(tasks[column].mean()), (name, metric)
+    # The compact CSV has outcome flags, not full tool traces or Jev judgements.
+
+
+def test_basic_scenario_coverage_traces_to_saved_tools_and_report(archive):
+    scenarios = pd.read_csv(archive / "agent_scenarios_offline.csv").set_index("id", verify_integrity=True)
+    assert len(scenarios) > 0
+    assert pd.api.types.is_bool_dtype(scenarios["passed"])
+    for row in scenarios.fillna({"tools_called": "", "expected_tools": ""}).itertuples():
+        called = set(row.tools_called.split(" → ")) if row.tools_called else set()
+        expected = row.expected_tools.split(", ") if row.expected_tools else []
+        matches = sum(tool in called for tool in expected)
+        accuracy = matches / len(expected) if expected else 1.0
+        assert row.tool_accuracy == pytest.approx(accuracy), row.scenario
+
+    # Basic scripted checks and the larger intent evaluation are different denominators.
+    citation = f"Đạt **{scenarios['passed'].sum()}/{len(scenarios)}** kịch bản"
+    report = (archive / "REPORT.md").read_text(encoding="utf-8")
+    assert citation in report
