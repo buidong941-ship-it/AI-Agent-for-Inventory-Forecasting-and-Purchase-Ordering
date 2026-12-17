@@ -6,12 +6,12 @@ Giao diện Streamlit dùng để xem tồn kho, kiểm tra đề xuất, duyệ
 
 Nhập tài khoản/mật khẩu đã cấu hình trong `AUTH_USERS`. Tài khoản mặc định không được tự tạo trong production. Chế độ demo bỏ đăng nhập chỉ có hiệu lực khi người chạy chủ động đặt cả `APP_MODE=demo` và `DEMO_NO_AUTH=1`.
 
-Sau đăng nhập, kiểm tra thanh bên:
+Sau đăng nhập, đối chiếu **tên cửa hàng** ở thanh bên và **Ngày tham chiếu** ở đầu màn hình. Khi chưa có giao dịch bán, hệ thống có thể lấy ngày hiện tại; đó không phải bằng chứng dữ liệu đã được đồng bộ.
 
-- **Tên cửa hàng** và **Ngày tham chiếu**: so tên và ngày với bộ dữ liệu định dùng. Khi chưa có giao dịch bán, hệ thống có thể lấy ngày hiện tại; đó không phải bằng chứng dữ liệu đã được đồng bộ.
+Trong thanh bên, kiểm tra:
 - **AI** hoặc cảnh báo thiếu LLM: thiếu key thì chat không hoạt động, việc tính đơn vẫn có luồng dự phòng bằng code.
 - **Người thao tác**: danh tính đã đăng nhập, không còn là ô tự nhập tên.
-- **Màn hình**: danh sách phụ thuộc vai trò. Phiên hết hạn sau tối đa một giờ; nút **Đăng xuất** có ở phiên đăng nhập thường.
+- **Màn hình**: các mục được chia vào **Kho & mua hàng**, **Quản trị**, **Phân tích & trợ lý**. Bạn chỉ thấy màn hình được cấp quyền. Phiên hết hạn sau tối đa một giờ; nút **Đăng xuất** có ở phiên đăng nhập thường.
 
 Demo dùng lịch sử mô phỏng nên ngày dữ liệu/ngày giao có thể khác ngày thực tế. Nếu đã cấu hình bot và NCC Telegram hợp lệ thì thao tác gửi có thể gửi thật; để trống token khi chỉ muốn thử giao diện cô lập.
 
@@ -35,7 +35,7 @@ Nút bị khóa khi tài khoản thiếu quyền hoặc trạng thái đơn chư
 ## 3. Luồng sử dụng hằng ngày
 
 1. Kiểm tra cửa hàng và **Ngày tham chiếu**. Nếu dữ liệu cũ, quản lý kiểm tra nguồn và nhập CSV mới.
-2. Mở **Tổng quan tồn kho**, xem hàng sắp hết và lượng đang về.
+2. Mở **Tổng quan tồn kho**. Tại **Ưu tiên xử lý**, chọn **Lọc hàng sắp hết** rồi xem tồn và lượng đang về của từng SKU.
 3. Mở **Đơn đặt hàng**, xử lý các đơn đang mở trước khi tạo đợt mới.
 4. Kiểm tra đề xuất, sửa số lượng nếu cần; quản lý duyệt rồi gửi.
 5. Nếu kết quả gửi chưa rõ, xử lý tại **Vận hành**, tránh gửi trùng.
@@ -48,7 +48,7 @@ Trong **Tình hình toàn cửa hàng**, bốn chỉ số là số SKU, số SKU
 
 Tại **Tra cứu mặt hàng**, nhập mã hoặc tên (có thể gõ không dấu), rồi lọc **Nhóm hàng** và **Trạng thái**. Bảng ưu tiên mã có ít ngày đủ bán nhất. Nếu thấy thông báo không có kết quả, thử **Xóa bộ lọc** trước khi kết luận thiếu dữ liệu. Ghi lại SKU, bấm **Xem dự báo nhu cầu** rồi chọn lại mã đó; nút tắt chỉ chuyển màn hình, không tạo dự báo mới.
 
-[Xem ảnh chụp Tổng quan tồn kho](media/inventory-overview.webp) (bản demo 30 SKU).
+[Xem ảnh chụp Tổng quan tồn kho](media/inventory-overview.webp): các việc ưu tiên, chỉ số toàn cửa hàng và tra cứu theo SKU (demo 30 SKU, seed 42).
 
 | Trường hoặc trạng thái | Cách hiểu |
 | --- | --- |
@@ -78,13 +78,13 @@ Lịch sử nhu cầu có hiệu chỉnh ngày hết hàng; không đồng nhấ
 
 Nhấn **Chạy quy trình đặt hàng tuần ngay** nếu có quyền. Chờ thông báo hoàn thành và xem các đơn được nhóm theo NCC. Hệ thống chặn tạo đợt mới nếu còn đơn nháp/chờ duyệt/đã duyệt chưa xử lý; không bấm liên tục để cố vượt chặn.
 
-Ba chỉ số đầu trang cho biết có bao nhiêu đơn chờ duyệt, đã duyệt chưa gửi và đã gửi nhưng chưa nhận đủ, tính trên toàn bộ danh sách. Bộ lọc **Trạng thái** mặc định chỉ chọn nháp, chờ duyệt và đã duyệt. Muốn xem đơn đã gửi/đã nhận/đã hủy, thêm trạng thái tương ứng. Chọn mã ở **Xem chi tiết đơn** để kiểm tra đúng PO.
+Ba chỉ số trong **Hàng đợi bổ sung** cho biết có bao nhiêu đơn chờ duyệt, đã duyệt chưa gửi và đã gửi nhưng chưa nhận đủ, tính trên toàn bộ danh sách. Bộ lọc **Trạng thái** mặc định chỉ chọn nháp, chờ duyệt và đã duyệt. Muốn xem đơn đã gửi/đã nhận/đã hủy, thêm trạng thái tương ứng. Chọn mã ở **Xem chi tiết đơn** để kiểm tra đúng PO.
 
 ### Kiểm tra và sửa
 
 Trong **Chi tiết đơn**, kiểm tra nhà cung cấp, trạng thái, giá trị, ngày dự kiến giao và từng dòng. Đối chiếu lượng đề xuất với lượng chốt theo đúng đơn vị và quy cách thùng; mở **Vì sao đề xuất số lượng này?** để xem tồn an toàn, mức tồn mục tiêu và nhu cầu trong thời gian chờ. Mục các mặt hàng bị chặn (nếu có) thuộc kế hoạch gần nhất, không chỉ riêng PO được chọn.
 
-[Xem ảnh chụp màn hình Đơn đặt hàng](media/inventory-purchase-order.webp) trong cùng bản demo.
+Thanh **Luồng xử lý đơn** cho biết đơn đang ở bước nào: lập, duyệt, gửi nhà cung cấp hay nhận đủ. Đây là chỉ báo trạng thái; bấm nút trong **Xử lý đơn** mới thực hiện thao tác theo quyền. [Xem ảnh chi tiết của đơn chờ duyệt](media/inventory-purchase-order.webp) trong cùng bản demo.
 
 Để sửa đơn nháp/chờ duyệt:
 
