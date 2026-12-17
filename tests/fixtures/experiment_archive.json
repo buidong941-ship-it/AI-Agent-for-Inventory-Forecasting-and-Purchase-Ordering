@@ -19,5 +19,24 @@
     "eval_metrics_offline.csv": "289d779945a774175e284e655d5b04800408916e180cd5742c50686b05952077",
     "simulation.png": "6ae5e3179383fbb02a629a141b69625499a527a14634e716b054e2c60c1cc657",
     "simulation_results.csv": "ce9cc7bef24ec42c3db2c68bbabaa8be50fcaf98debed78f525966af62cdaa5f"
+  },
+  "forecast": {
+    "sku_count": 150,
+    "horizon_weeks": 8,
+    "selection_last_week": "2026-04-27",
+    "holdout_last_week": "2026-10-26",
+    "holdout_origins": [
+      "2026-05-11",
+      "2026-06-08",
+      "2026-07-06",
+      "2026-08-03",
+      "2026-08-31"
+    ],
+    "tet_selection_origins": [
+      "2026-01-05",
+      "2026-01-26",
+      "2026-02-02"
+    ],
+    "prediction_decimals": 3
   }
 }

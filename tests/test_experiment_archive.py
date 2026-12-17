@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,3 +45,74 @@ def test_published_archive_matches_reviewed_snapshot(archive, manifest):
     assert not problems, (
         f"Archive differs from Git {manifest['reference_git_commit']}:\n" + "\n".join(problems)
     )
+
+
+@pytest.fixture(scope="module")
+def forecasts(archive):
+    return pd.read_csv(archive / "backtest_long.csv.gz", parse_dates=["week", "origin_date"])
+
+
+def test_archived_forecast_rows_keep_holdout_separate_from_tet(forecasts, manifest):
+    split = manifest["forecast"]
+    cutoff = pd.Timestamp(split["selection_last_week"])
+    end = pd.Timestamp(split["holdout_last_week"])
+    holdout = set(pd.to_datetime(split["holdout_origins"]))
+    tet = set(pd.to_datetime(split["tet_selection_origins"]))
+    assert not holdout & tet
+    assert max(tet) + pd.Timedelta(weeks=split["horizon_weeks"]) <= cutoff
+    assert max(holdout) + pd.Timedelta(weeks=split["horizon_weeks"]) == end
+    holdout_rows = forecasts.loc[forecasts["week"] > cutoff]
+    assert set(holdout_rows["origin_date"]) == holdout
+    assert tet <= set(forecasts["origin_date"])
+
+    key = ["origin_date", "model", "sku_id", "h"]
+    assert not forecasts.duplicated(key).any(), "Repeated prediction at the same origin/horizon"
+    assert set(forecasts["h"]) == set(range(1, split["horizon_weeks"] + 1))
+    expected_week = forecasts["origin_date"] + pd.to_timedelta(forecasts["h"] * 7, unit="D")
+    assert forecasts["week"].equals(expected_week)
+    assert forecasts["sku_id"].nunique() == split["sku_count"]
+    assert forecasts["y"].notna().all() and forecasts["yhat"].notna().all()
+    assert forecasts.groupby(["week", "sku_id"])["y"].nunique().eq(1).all()
+
+
+@pytest.mark.parametrize(
+    "origin_field,summary_csv",
+    [("holdout_origins", "backtest_overall.csv"), ("tet_selection_origins", "backtest_tet_season.csv")],
+)
+def test_saved_forecast_scores_trace_to_archived_predictions(archive, manifest, forecasts, origin_field, summary_csv):
+    split = manifest["forecast"]
+    origins = pd.to_datetime(split[origin_field])
+    rows = forecasts[forecasts["origin_date"].isin(origins)]
+    summary = pd.read_csv(archive / summary_csv).set_index("model", verify_integrity=True)
+    assert set(rows["model"]) == set(summary.index)
+    assert {"ma4", "selected_per_class"} <= set(summary.index)
+
+    for model, points in rows.groupby("model"):
+        expected = summary.loc[model]
+        n = len(points)
+        assert n == expected["n"] == len(origins) * split["horizon_weeks"] * split["sku_count"]
+        error = points["yhat"] - points["y"]
+        volume = points["y"].abs().sum()
+        # Detail CSV holds rounded y/yhat, summaries were computed before rounding.
+        # Each point contributes at most half a last-place step to volume and
+        # two such steps to absolute/signed error. Propagate both bounds to the ratios.
+        volume_error = n * 0.5 * 10 ** -split["prediction_decimals"]
+        error_sum_error = 2 * volume_error
+        assert volume > volume_error
+        for metric, numerator in [("wape", error.abs().sum()), ("bias", error.sum())]:
+            actual = numerator / volume
+            max_drift = (error_sum_error + abs(actual) * volume_error) / (volume - volume_error)
+            assert actual == pytest.approx(expected[metric], abs=max_drift, rel=0), f"{model}: {metric}"
+        assert error.abs().mean() == pytest.approx(expected["mae"], abs=error_sum_error / n, rel=0), model
+
+
+@pytest.mark.parametrize("group_csv", ["backtest_by_abc.csv", "backtest_by_class.csv"])
+def test_forecast_group_tables_cover_the_same_holdout(archive, group_csv):
+    overall = pd.read_csv(archive / "backtest_overall.csv").set_index("model", verify_integrity=True)
+    groups = pd.read_csv(archive / group_csv)
+    assert set(groups["model"]) == set(overall.index)
+    for model, rows in groups.groupby("model"):
+        assert rows["n"].sum() == overall.at[model, "n"]
+        # MAE is additive by row; WAPE and MASE cannot be averaged by row count this way.
+        combined_mae = (rows["mae"] * rows["n"]).sum() / rows["n"].sum()
+        assert combined_mae == pytest.approx(overall.at[model, "mae"])
