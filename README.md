@@ -21,6 +21,7 @@ Bấm vào từng ảnh để xem kích thước gốc. Ảnh chụp từ dashbo
 | Bài toán, phương pháp, kết quả và giới hạn | [Báo cáo kỹ thuật](docs/BAO_CAO.md) · [Bảng thực nghiệm do pipeline sinh](docs/report/results/REPORT.md) |
 | Thành phần, luồng xử lý, dữ liệu và bảo vệ nghiệp vụ | [Kiến trúc hệ thống](docs/ARCHITECTURE.md) |
 | Chức năng và cách thao tác từng màn hình | [Hướng dẫn UI](docs/UI_GUIDE.md) |
+| Kiểm chứng lượng mua, nguồn dự báo và trạng thái của cùng một PO | [Theo dấu một quyết định](docs/DECISION_TRACE.md) |
 | Nguồn dữ liệu, seed, ground truth và cách chia tập | [Dữ liệu thực nghiệm](docs/DATASET.md) |
 | Lệnh tái lập từng phép đo và lấy bằng chứng | [Tái lập kết quả](docs/REPRODUCIBILITY.md) |
 | Tự mở UI trên laptop | [Mục 2](#2-mở-ui-trên-laptop) |
@@ -285,7 +286,7 @@ Log nằm trong `/kaggle/working/logs/`: `streamlit.log`, `scheduler.log`, `clou
 
 ## 5. Kiểm thử và kết quả
 
-Đóng gói source trên laptop, thực thi tests/thực nghiệm trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo; [mục chuẩn bị CLI](docs/REPRODUCIBILITY.md#2-chuẩn-bị-kaggle-cli-và-ghi-nhận-source) có bước nạp JSON credentials. Ví dụ chạy test cơ bản:
+Để thử thay đổi ngay trên checkout, xem [hướng dẫn đóng góp và chạy pytest offline](CONTRIBUTING.md). Để tái lập các phép đo đã công bố, đóng gói source trên laptop và thực thi trên Kaggle. Dùng credentials Kaggle riêng và giữ ngoài repo; [mục chuẩn bị CLI](docs/REPRODUCIBILITY.md#2-chuẩn-bị-kaggle-cli-và-ghi-nhận-source) có bước nạp JSON credentials. Ví dụ chạy test cơ bản:
 
 ```powershell
 python kaggle/build_kernel.py --mode tests --user YOUR_KAGGLE_USERNAME
@@ -361,7 +362,7 @@ python -m src.cli backup /backup/inventory-YYYYMMDD.db
 python -m src.cli restore /backup/inventory-YYYYMMDD.db /restore/inventory.db
 ```
 
-Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md).
+Giữ manifest `.db.json` đi cùng backup. Restore chỉ ghi file mới; dừng các tiến trình ghi và kiểm tra bản khôi phục trước khi đổi DB sử dụng. Không hạ code cũ vào DB có schema mới hơn. Chi tiết các thành phần và lịch chạy nằm trong [kiến trúc hệ thống](docs/ARCHITECTURE.md). Dùng [runbook](docs/RUNBOOK.md) để phân biệt lỗi dịch vụ, dữ liệu cũ hoặc lần gửi chưa rõ và thử khôi phục vào DB mới.
 
 ## 7. Cấu trúc repository
 
