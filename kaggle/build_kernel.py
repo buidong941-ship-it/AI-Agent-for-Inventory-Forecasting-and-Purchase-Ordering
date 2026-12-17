@@ -27,6 +27,7 @@ INCLUDE = ["src", "tests", "dashboard", "requirements.txt", "requirements-dev.tx
            "docs/ARCHITECTURE.md", "docs/UI_GUIDE.md", "docs/BAO_CAO.md",
            "docs/media/inventory-overview.webp", "docs/media/inventory-purchase-order.webp",
            "docs/DATASET.md", "docs/REPRODUCIBILITY.md",
+           "CONTRIBUTING.md", "docs/DECISION_TRACE.md", "docs/RUNBOOK.md",
            "kaggle/build_kernel.py", "kaggle/kernel_template.py", "kaggle/ui_notebook.ipynb"]
 # Kết quả thực nghiệm cho màn hình "Dự báo"/"Đánh giá hệ thống" (bỏ *.db và synthetic_csv cho nhẹ)
 RESULTS = "docs/report/results"
