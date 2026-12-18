@@ -1,0 +1,65 @@
+/* Scoped to operational views; does not retheme navigation or Streamlit overlays. */
+.inventory-flow {
+  list-style: none;
+  margin: .25rem 0 .75rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .45rem;
+}
+.inventory-flow li {
+  min-width: 0;
+  padding: .62rem .7rem;
+  display: flex;
+  align-items: baseline;
+  gap: .43rem;
+  border-radius: .65rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.inventory-flow li[aria-current] {
+  font-weight: 700;
+  border-color: #287db2;
+  background: color-mix(in srgb, #2885b0 14%, transparent);
+}
+.inventory-flow li[data-complete] {
+  background: color-mix(in srgb, #19a5a3 10%, transparent);
+}
+.inventory-pane-label {
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  margin-bottom: .4rem;
+}
+.inventory-pane-label::before {
+  content: "";
+  display: inline-block;
+  vertical-align: .07em;
+  height: .52rem;
+  width: .52rem;
+  margin-right: .5rem;
+  border-radius: 50%;
+  background: #19a5a3;
+}
+.inventory-pane-label[data-mode="archive"]::before {
+  background: #c88436;
+  border-radius: .15rem;
+}
+:is(.element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) [data-testid="stMetricValue"] {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(1.2rem, 2.45vw, 2rem);
+}
+@media (max-width: 640px) {
+  .inventory-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .35rem;
+  }
+  :is(.element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stHorizontalBlock"],
+    .element-container:has(.inv-grid-anchor[data-grid="workbench"]) + [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]) > :is([data-testid="stColumn"], [data-testid="column"]) { width: 100% !important; }
+}

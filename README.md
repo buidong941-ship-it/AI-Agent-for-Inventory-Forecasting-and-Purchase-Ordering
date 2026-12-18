@@ -8,11 +8,13 @@ Dashboard Streamlit cho người mua hàng, quản lý và thủ kho của một
 
 ### Hai màn hình trong một vòng mua hàng
 
-| 1. Tìm SKU có nguy cơ thiếu | 2. Kiểm tra đơn trước khi duyệt |
+| 1. Chọn việc cần xử lý | 2. Theo dõi đơn mua qua từng bước |
 | --- | --- |
-| [![Dashboard với các chỉ số tồn kho và bộ lọc mặt hàng](docs/media/inventory-overview.webp)](docs/media/inventory-overview.webp) | [![Màn hình đơn mua theo nhà cung cấp trên dashboard](docs/media/inventory-purchase-order.webp)](docs/media/inventory-purchase-order.webp) |
+| [![Tổng quan Inventory Ops: thanh bên phân nhóm, việc ưu tiên và bộ lọc tồn kho](docs/media/inventory-overview.webp)](docs/media/inventory-overview.webp) | [![Chi tiết đơn chờ duyệt: luồng từ lập đơn đến nhận đủ và bảng dòng hàng](docs/media/inventory-purchase-order.webp)](docs/media/inventory-purchase-order.webp) |
 
-Bấm vào từng ảnh để xem kích thước gốc. Ảnh chụp từ dashboard chạy với **30 SKU mô phỏng (seed 42)**, không phải số liệu của cửa hàng thật hay bộ 150 SKU trong báo cáo.
+Bấm từng ảnh để xem kích thước gốc. Ảnh chụp từ dashboard với **30 SKU mô phỏng (seed 42)**, không phải số liệu cửa hàng thật hay bộ 150 SKU trong báo cáo.
+
+Tham khảo cách tách [tồn hiện có và hàng đang về trong Shopify](https://help.shopify.com/en/manual/inventory-and-locations/fundamentals/inventory-states) và cách [lọc đơn theo trạng thái](https://help.shopify.com/en/manual/fulfillment/managing-orders/viewing-orders/filtering-orders). Thanh tiến trình ở đây biểu diễn **đơn mua của cửa hàng gửi nhà cung cấp**, không phải đơn bán cho khách.
 
 ## 1. Đọc tài liệu nào
 
