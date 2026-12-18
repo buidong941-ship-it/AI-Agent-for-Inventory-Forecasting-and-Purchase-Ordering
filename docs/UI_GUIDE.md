@@ -17,8 +17,6 @@ Demo dùng lịch sử mô phỏng nên ngày dữ liệu/ngày giao có thể k
 
 ## 2. Màn hình và quyền sử dụng
 
-Phông chữ theo hệ thống, ưu tiên `system-ui` rồi Segoe UI và Noto Sans. Nút chính dùng màu than `#25282d` và bo 6 px; khung bảng và biểu mẫu bo 8 px. Hai mức bo giúp phân biệt nút với vùng dữ liệu, tham khảo cách phân cấp [bo góc trong Adobe Spectrum](https://spectrum.adobe.com/foundations/styles/object-styles/rounding).
-
 | Màn hình | Mục đích | Người được xem hoặc thao tác |
 | --- | --- | --- |
 | Tổng quan tồn kho | Xem tồn, hàng đang về và nguy cơ thiếu | Mọi vai trò |
@@ -50,7 +48,7 @@ Trong **Tình hình toàn cửa hàng**, bốn chỉ số là số SKU, số SKU
 
 Tại **Tra cứu mặt hàng**, nhập mã hoặc tên (có thể gõ không dấu), rồi lọc **Nhóm hàng** và **Trạng thái**. Bảng ưu tiên mã có ít ngày đủ bán nhất. Nếu thấy thông báo không có kết quả, thử **Xóa bộ lọc** trước khi kết luận thiếu dữ liệu. Ghi lại SKU, bấm **Xem dự báo nhu cầu** rồi chọn lại mã đó; nút tắt chỉ chuyển màn hình, không tạo dự báo mới.
 
-[Xem ảnh chụp Tổng quan tồn kho](media/inventory-overview.webp): mỗi hàng việc ưu tiên có một trạng thái và nút tương ứng, trước phần chỉ số và tra cứu (demo 30 SKU, seed 42).
+[Xem ảnh chụp Tổng quan tồn kho](media/inventory-overview.webp): các việc ưu tiên, chỉ số toàn cửa hàng và tra cứu theo SKU (demo 30 SKU, seed 42).
 
 | Trường hoặc trạng thái | Cách hiểu |
 | --- | --- |
@@ -80,13 +78,13 @@ Lịch sử nhu cầu có hiệu chỉnh ngày hết hàng; không đồng nhấ
 
 Nhấn **Chạy quy trình đặt hàng tuần ngay** nếu có quyền. Chờ thông báo hoàn thành và xem các đơn được nhóm theo NCC. Hệ thống chặn tạo đợt mới nếu còn đơn nháp/chờ duyệt/đã duyệt chưa xử lý; không bấm liên tục để cố vượt chặn.
 
-Ba chỉ số ở đầu **Danh sách đơn** cho biết có bao nhiêu đơn chờ duyệt, đã duyệt chưa gửi và đã gửi nhưng chưa nhận đủ, tính trên toàn bộ danh sách. Bộ lọc **Trạng thái** mặc định chỉ chọn nháp, chờ duyệt và đã duyệt. Muốn xem đơn đã gửi/đã nhận/đã hủy, thêm trạng thái tương ứng. Chọn mã ở **Xem chi tiết đơn** để kiểm tra đúng PO.
+Ba chỉ số trong **Hàng đợi bổ sung** cho biết có bao nhiêu đơn chờ duyệt, đã duyệt chưa gửi và đã gửi nhưng chưa nhận đủ, tính trên toàn bộ danh sách. Bộ lọc **Trạng thái** mặc định chỉ chọn nháp, chờ duyệt và đã duyệt. Muốn xem đơn đã gửi/đã nhận/đã hủy, thêm trạng thái tương ứng. Chọn mã ở **Xem chi tiết đơn** để kiểm tra đúng PO.
 
 ### Kiểm tra và sửa
 
 Trong **Chi tiết đơn**, kiểm tra nhà cung cấp, trạng thái, giá trị, ngày dự kiến giao và từng dòng. Đối chiếu lượng đề xuất với lượng chốt theo đúng đơn vị và quy cách thùng; mở **Vì sao đề xuất số lượng này?** để xem tồn an toàn, mức tồn mục tiêu và nhu cầu trong thời gian chờ. Mục các mặt hàng bị chặn (nếu có) thuộc kế hoạch gần nhất, không chỉ riêng PO được chọn.
 
-Dãy bước ngay dưới mã đơn cho biết đơn đang ở đâu: lập, duyệt, gửi nhà cung cấp hay nhận đủ. Đây là chỉ báo trạng thái; bấm nút trong **Xử lý đơn** mới thực hiện thao tác theo quyền. [Xem ảnh chi tiết của đơn chờ duyệt](media/inventory-purchase-order.webp) trong cùng bản demo.
+Thanh **Luồng xử lý đơn** cho biết đơn đang ở bước nào: lập, duyệt, gửi nhà cung cấp hay nhận đủ. Đây là chỉ báo trạng thái; bấm nút trong **Xử lý đơn** mới thực hiện thao tác theo quyền. [Xem ảnh chi tiết của đơn chờ duyệt](media/inventory-purchase-order.webp) trong cùng bản demo.
 
 Để sửa đơn nháp/chờ duyệt:
 
